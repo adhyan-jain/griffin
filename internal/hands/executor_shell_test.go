@@ -58,3 +58,14 @@ func TestExecutorShellRefusedWithoutOptInOrDeclaredCapability(t *testing.T) {
 	assert.Equal(t, "FAILED", res.Status)
 	assert.Empty(t, r.ran)
 }
+
+func TestExecutorShellGateDeniesDangerousCommand(t *testing.T) {
+	r := &fakeShellRunner{}
+	e := &Executor{Shell: &shell.Service{Runner: r, AllowShell: true}}
+	task := &domain.Task{ID: uuid.New(), InputPayload: domain.ShellPayload(domain.ShellAction{Op: domain.ShellOpRun, Command: "rm -rf ~", TimeoutS: 5})}
+	res, err := e.Execute(context.Background(), task)
+	require.NoError(t, err)
+	assert.Equal(t, "FAILED", res.Status)
+	assert.Nil(t, res.RequiresApproval)
+	assert.Empty(t, r.ran)
+}

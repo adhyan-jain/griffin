@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/griffin/core/internal/domain"
+	"github.com/griffin/core/internal/system1"
 )
 
 // Element is something on the page the agent may act on. Ref is stable only within one snapshot.
@@ -82,12 +83,36 @@ type Staged struct {
 // ErrStepBudget means the agent used all its steps without finishing.
 var ErrStepBudget = errors.New("the browser job ran out of steps before it finished")
 
+func checkBrowserGate(ctx context.Context, step *domain.BrowserStep) error {
+	var in system1.GateInput
+	switch step.Kind {
+	case domain.StepGoto:
+		in = system1.GateInput{Kind: "browser_navigate", Text: step.URL}
+	case domain.StepType:
+		in = system1.GateInput{Kind: "browser_fill", Text: step.Text}
+	default:
+		return nil
+	}
+	gate := system1.NewGate()
+	res := gate.Check(ctx, in)
+	if res.Verdict == system1.Deny {
+		return fmt.Errorf("%w: %s (rule: %s)", system1.ErrGateDenied, res.Reason, res.Rule)
+	}
+	if res.Verdict == system1.Hold {
+		step.Final = true
+	}
+	return nil
+}
+
 // Run works toward act.Goal. Every step the decider returns is executed except one marked Final, which is
 // never executed here: the run stops and returns it, with the steps before it, as a Staged script.
 func Run(ctx context.Context, drv Driver, dec Decider, act *domain.BrowserAction) (*Outcome, error) {
 	var steps []domain.BrowserStep
 	if act.StartURL != "" {
 		first := domain.BrowserStep{Kind: domain.StepGoto, URL: act.StartURL}
+		if err := checkBrowserGate(ctx, &first); err != nil {
+			return nil, fmt.Errorf("opening %s: %w", act.StartURL, err)
+		}
 		if err := drv.Do(ctx, first); err != nil {
 			return nil, fmt.Errorf("opening %s: %w", act.StartURL, err)
 		}
@@ -114,6 +139,10 @@ func Run(ctx context.Context, drv Driver, dec Decider, act *domain.BrowserAction
 				return nil, fmt.Errorf("the agent chose element %q, which is not on the page", d.Step.Ref)
 			}
 			d.Step.Role, d.Step.Name = el.Role, el.Name
+		}
+		// Check the safety gate before executing the step
+		if err := checkBrowserGate(ctx, &d.Step); err != nil {
+			return nil, fmt.Errorf("step %d (%s): %w", i+1, d.Step.Kind, err)
 		}
 		// The model says which step sends. A page can talk a model into calling a send harmless, so the code also
 		// decides: anything that looks like sending, paying, publishing or deleting is final, and so is pressing Enter.
@@ -144,6 +173,9 @@ func Replay(ctx context.Context, drv Driver, steps []domain.BrowserStep) error {
 	for i, s := range steps {
 		if err := ctx.Err(); err != nil {
 			return err
+		}
+		if err := checkBrowserGate(ctx, &s); err != nil {
+			return fmt.Errorf("step %d (%s): %w", i+1, s.Kind, err)
 		}
 		if err := drv.Do(ctx, s); err != nil {
 			return fmt.Errorf("step %d (%s): %w", i+1, s.Kind, err)

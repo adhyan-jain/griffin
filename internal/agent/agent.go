@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/griffin/core/internal/provider/gemini"
+	"github.com/griffin/core/internal/system1"
 )
 
 // Effect says what a tool can change.
@@ -74,6 +75,8 @@ type Tool struct {
 	// HoldAfterUntrusted makes an external tool wait for approval, even in the owner's chat, when an earlier tool in the
 	// same turn returned untrusted text (a prompt-injection guard for tools that run commands).
 	HoldAfterUntrusted bool
+	// CheckGate runs the deterministic safety gate on the raw call arguments.
+	CheckGate func(ctx context.Context, raw json.RawMessage, untrustedSeen bool) (system1.GateResult, error)
 	// Run executes a read or internal tool.
 	Run func(ctx context.Context, c *Call, args json.RawMessage) (Output, error)
 	// Undo reverses an internal tool's action from the data its Run returned.

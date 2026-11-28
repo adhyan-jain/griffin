@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/griffin/core/internal/provider/gemini"
+	"github.com/griffin/core/internal/system1"
 )
 
 const (
@@ -321,13 +322,27 @@ func (a *Agent) execute(ctx context.Context, rs *run, c gemini.FunctionCall) map
 // executeExternal sends at once when the owner asked in this turn, and otherwise only asks for approval.
 func (a *Agent) executeExternal(ctx context.Context, rs *run, t *Tool, raw json.RawMessage) map[string]any {
 	fail := func(msg string) map[string]any { return map[string]any{"error": msg} }
+	var forceHold bool
+	if t.CheckGate != nil {
+		gateRes, err := t.CheckGate(ctx, raw, rs.sawUntrusted)
+		if err != nil {
+			return fail(err.Error())
+		}
+		if gateRes.Verdict == system1.Deny {
+			return fail(fmt.Sprintf("%s: %s (rule: %s)", system1.ErrGateDenied.Error(), gateRes.Reason, gateRes.Rule))
+		}
+		if gateRes.Verdict == system1.Hold {
+			forceHold = true
+		}
+	}
 	payload, summary, err := t.Prepare(raw)
 	if err != nil {
 		return fail(err.Error())
 	}
 	rs.evidence.WriteString(summary + " " + string(payload) + "\n")
-	// A tool that runs commands is held for approval, even for the owner, once untrusted text has been read this turn.
-	if rs.call.Origin == OriginOwnerChat && !(t.HoldAfterUntrusted && rs.sawUntrusted) {
+	// A tool that runs commands is held for approval, even for the owner, once untrusted text has been read this turn,
+	// or if the safety gate held it.
+	if rs.call.Origin == OriginOwnerChat && !(t.HoldAfterUntrusted && rs.sawUntrusted) && !forceHold {
 		done, err := t.Exec(ctx, rs.call.UserID, payload)
 		if err != nil {
 			return fail("it was not done: " + err.Error())

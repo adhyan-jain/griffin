@@ -19,6 +19,7 @@ import (
 	"github.com/griffin/core/internal/hands/shell"
 	"github.com/griffin/core/internal/hands/whatsapp"
 	"github.com/griffin/core/internal/policy"
+	"github.com/griffin/core/internal/system1"
 	"github.com/griffin/core/internal/worker"
 )
 
@@ -382,6 +383,20 @@ func (e *Executor) runDesktop(ctx context.Context, task *domain.Task, da *domain
 	}
 }
 
+func (e *Executor) askOwnerShell(task *domain.Task, act *domain.ShellAction, reason string) *worker.ExecutionResult {
+	payload, _ := json.Marshal(map[string]any{
+		"shell":     act,
+		"why_asked": reason,
+	})
+	return &worker.ExecutionResult{
+		ExecutionID: uuid.New(), ProviderName: "hands-shell", Status: "AWAITING_APPROVAL",
+		RequiresApproval: &domain.Approval{
+			ID: uuid.New(), UserID: task.UserID, TaskID: task.ID,
+			ActionType: act.ApprovalActionType(), RiskLevel: domain.ApprovalRiskHigh, Summary: act.Summary(), ActionPayload: payload,
+		},
+	}
+}
+
 // runShell runs a laptop shell, terminal or app action. The step must itself declare the capability its op needs,
 // so a payload cannot reach shell hands through a host that was only granted something weaker.
 func (e *Executor) runShell(ctx context.Context, task *domain.Task, sa *domain.ShellAction) (*worker.ExecutionResult, error) {
@@ -398,8 +413,18 @@ func (e *Executor) runShell(ctx context.Context, task *domain.Task, sa *domain.S
 	if !declared {
 		return fail(fmt.Errorf("a %s step must declare the %q capability", sa.Op, need), false)
 	}
-	text, err := e.Shell.Do(ctx, sa)
+
+	var text string
+	var err error
+	if worker.ApprovedActionsFrom(ctx)[sa.ApprovalActionType()] {
+		text, err = e.Shell.DoWithoutGate(ctx, sa)
+	} else {
+		text, err = e.Shell.Do(ctx, sa)
+	}
 	if err != nil {
+		if errors.Is(err, system1.ErrGateHold) {
+			return e.askOwnerShell(task, sa, err.Error()), nil
+		}
 		return fail(err, false)
 	}
 	raw, _ := json.Marshal(map[string]any{"status": "done", "op": sa.Op, "text": text})

@@ -20,6 +20,7 @@ import (
 
 	"github.com/griffin/core/internal/domain"
 	"github.com/griffin/core/internal/hands/desktop"
+	"github.com/griffin/core/internal/system1"
 )
 
 // OutputCap is the most characters of stdout, stderr or terminal text one result carries; the tail is kept.
@@ -63,12 +64,13 @@ type Service struct {
 	// SessionEnv returns the graphical session's variables (Wayland, Hyprland, D-Bus); see DetectSessionEnv.
 	SessionEnv func(ctx context.Context) []string
 	Audit      AuditFunc
+	Gate       *system1.Gate
 }
 
 // NewService builds the service for this machine.
 func NewService(allowShell bool, audit AuditFunc) *Service {
 	r := ExecRunner{}
-	s := &Service{Runner: r, AllowShell: allowShell, AppDirs: DefaultAppDirs(), Audit: audit}
+	s := &Service{Runner: r, AllowShell: allowShell, AppDirs: DefaultAppDirs(), Audit: audit, Gate: system1.NewGate()}
 	s.SessionEnv = func(ctx context.Context) []string { return DetectSessionEnv(ctx, r, os.Getenv) }
 	return s
 }
@@ -84,8 +86,58 @@ func (s *Service) audit(op domain.ShellOp, session, detail string, err error) {
 	s.Audit(op, session, detail, err == nil, note)
 }
 
+func (s *Service) checkGate(ctx context.Context, a *domain.ShellAction) error {
+	gate := s.Gate
+	if gate == nil {
+		gate = system1.NewGate()
+	}
+	var in system1.GateInput
+	switch a.Op {
+	case domain.ShellOpRun:
+		in = system1.GateInput{
+			Kind: "shell_run",
+			Text: a.Command,
+			Cwd:  a.Cwd,
+		}
+	case domain.ShellOpTerminalOpen:
+		if strings.TrimSpace(a.Command) == "" {
+			return nil
+		}
+		in = system1.GateInput{
+			Kind: "terminal_send",
+			Text: a.Command,
+			Cwd:  a.Cwd,
+		}
+	case domain.ShellOpTerminalSend:
+		in = system1.GateInput{
+			Kind: "terminal_send",
+			Text: a.Text,
+			Cwd:  a.Cwd,
+		}
+	default:
+		return nil
+	}
+
+	res := gate.Check(ctx, in)
+	if res.Verdict == system1.Deny {
+		return fmt.Errorf("%w: %s (rule: %s)", system1.ErrGateDenied, res.Reason, res.Rule)
+	}
+	if res.Verdict == system1.Hold {
+		return fmt.Errorf("%w: %s", system1.ErrGateHold, res.Reason)
+	}
+	return nil
+}
+
 // Do runs one action and returns the text to report back to the owner.
 func (s *Service) Do(ctx context.Context, a *domain.ShellAction) (string, error) {
+	if err := s.checkGate(ctx, a); err != nil {
+		return "", err
+	}
+	return s.DoWithoutGate(ctx, a)
+}
+
+// DoWithoutGate runs the action bypassing the safety gate check (used when owner has explicitly approved).
+func (s *Service) DoWithoutGate(ctx context.Context, a *domain.ShellAction) (string, error) {
 	if a.Op.RequiredCapability() == domain.HostCapShell && !s.AllowShell {
 		return "", errors.New("shell access is not switched on for this host (set HOST_SHELL=on)")
 	}

@@ -135,3 +135,32 @@ func ShellPayload(a ShellAction) json.RawMessage {
 	b, _ := json.Marshal(map[string]any{RequiresKey: []string{a.Op.RequiredCapability()}, ShellKey: a})
 	return b
 }
+
+// ApprovalActionType returns the approval action type for this shell action.
+func (a *ShellAction) ApprovalActionType() string {
+	return string(a.Op)
+}
+
+// Summary returns a human-readable summary of the shell action for approval.
+func (a *ShellAction) Summary() string {
+	switch a.Op {
+	case ShellOpRun:
+		return "Run shell command: " + a.Command
+	case ShellOpTerminalOpen:
+		s := "Open terminal " + a.Session
+		if a.Command != "" {
+			s += " and run: " + a.Command
+		}
+		return s
+	case ShellOpTerminalSend:
+		return "Send to terminal " + a.Session + ": " + a.Text
+	case ShellOpTerminalRead:
+		return "Read terminal " + a.Session
+	case ShellOpAppOpen:
+		return "Open app: " + a.Name
+	case ShellOpAppList:
+		return "List apps: " + a.Name
+	default:
+		return string(a.Op)
+	}
+}

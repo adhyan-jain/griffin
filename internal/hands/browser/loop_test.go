@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/griffin/core/internal/domain"
+	"github.com/griffin/core/internal/system1"
 )
 
 type fakeDriver struct{ did []domain.BrowserStep }
@@ -118,5 +119,32 @@ func TestTheCodeForcesFinalOnSendLikeStepsWhateverTheModelSays(t *testing.T) {
 	}
 	if irreversible(domain.BrowserStep{Kind: domain.StepClick, Name: "Next page"}) {
 		t.Fatal("ordinary navigation should not need approval")
+	}
+}
+
+func TestBrowserGateDeniesDangerousOperations(t *testing.T) {
+	drv := &fakeDriver{}
+
+	// 1. Navigation to metadata endpoint is denied
+	metadataJob := &domain.BrowserAction{Goal: "fetch metadata", StartURL: "http://169.254.169.254/latest/meta-data/", MaxSteps: 5}
+	_, err := Run(context.Background(), drv, &scripted{}, metadataJob)
+	if !errors.Is(err, system1.ErrGateDenied) {
+		t.Fatalf("expected ErrGateDenied for cloud metadata navigation, got %v", err)
+	}
+
+	// 2. Sensitive local file navigation is denied
+	localJob := &domain.BrowserAction{Goal: "read etc", StartURL: "file:///etc/shadow", MaxSteps: 5}
+	_, err = Run(context.Background(), drv, &scripted{}, localJob)
+	if !errors.Is(err, system1.ErrGateDenied) {
+		t.Fatalf("expected ErrGateDenied for sensitive local file, got %v", err)
+	}
+
+	// 3. Script injection during typing is denied
+	scriptDec := &scripted{moves: []Decision{
+		{Step: domain.BrowserStep{Kind: domain.StepType, Ref: "3", Text: "<script>alert('xss')</script>"}},
+	}}
+	_, err = Run(context.Background(), drv, scriptDec, job())
+	if !errors.Is(err, system1.ErrGateDenied) {
+		t.Fatalf("expected ErrGateDenied for script tag injection, got %v", err)
 	}
 }

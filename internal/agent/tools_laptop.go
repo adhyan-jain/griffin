@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/griffin/core/internal/domain"
+	"github.com/griffin/core/internal/system1"
 )
 
 // LaptopTasks is the part of the task engine the laptop tools use (service.TaskEngine satisfies it).
@@ -61,6 +62,19 @@ func laptopShell(d LaptopDeps) *Tool {
 		HoldAfterUntrusted: true,
 		Schema: obj(map[string]any{"command": str("the exact command line to run"), "cwd": str("working directory, absolute or starting with ~"),
 			"timeout_s": num("seconds before it is stopped, at most 300 (default 60)")}, "command"),
+		CheckGate: func(ctx context.Context, raw json.RawMessage, untrustedSeen bool) (system1.GateResult, error) {
+			var a laptopShellArgs
+			if err := decode(raw, &a); err != nil {
+				return system1.GateResult{}, err
+			}
+			gate := system1.NewGate()
+			return gate.Check(ctx, system1.GateInput{
+				Kind:          "shell_run",
+				Text:          a.Command,
+				Cwd:           strings.TrimSpace(a.Cwd),
+				UntrustedSeen: untrustedSeen,
+			}), nil
+		},
 		Prepare: func(raw json.RawMessage) (json.RawMessage, string, error) {
 			var a laptopShellArgs
 			if err := decode(raw, &a); err != nil {
@@ -81,6 +95,15 @@ func laptopShell(d LaptopDeps) *Tool {
 			act, err := laptopAction(payload)
 			if err != nil {
 				return "", err
+			}
+			gate := system1.NewGate()
+			res := gate.Check(ctx, system1.GateInput{
+				Kind: "shell_run",
+				Text: act.Command,
+				Cwd:  act.Cwd,
+			})
+			if res.Verdict == system1.Deny {
+				return "", fmt.Errorf("%w: %s (rule: %s)", system1.ErrGateDenied, res.Reason, res.Rule)
 			}
 			return runOnLaptop(ctx, d, user, "Laptop: run "+truncate(act.Command, 60), act)
 		},
@@ -108,6 +131,32 @@ func laptopTerminal(d LaptopDeps) *Tool {
 		Schema: obj(map[string]any{"session": str("short terminal name"), "action": str("open, send or read"), "text": str("text to type; for send"),
 			"command": str("first command to type; for open"), "cwd": str("working directory; for open, absolute or starting with ~"),
 			"enter": flag("press Enter after the text (default true); for send"), "lines": num("how many lines to read, at most 200 (default 50); for read")}, "session", "action"),
+		CheckGate: func(ctx context.Context, raw json.RawMessage, untrustedSeen bool) (system1.GateResult, error) {
+			var a laptopTerminalArgs
+			if err := decode(raw, &a); err != nil {
+				return system1.GateResult{}, err
+			}
+			text := ""
+			switch strings.ToLower(strings.TrimSpace(a.Action)) {
+			case "open":
+				text = strings.TrimSpace(a.Command)
+			case "send":
+				text = a.Text
+			}
+			if text == "" {
+				if untrustedSeen {
+					return system1.GateResult{Verdict: system1.Hold, Risk: 0.6, Reason: "untrusted text entered turn", Source: "gate"}, nil
+				}
+				return system1.GateResult{Verdict: system1.Allow, Source: "gate"}, nil
+			}
+			gate := system1.NewGate()
+			return gate.Check(ctx, system1.GateInput{
+				Kind:          "terminal_send",
+				Text:          text,
+				Cwd:           strings.TrimSpace(a.Cwd),
+				UntrustedSeen: untrustedSeen,
+			}), nil
+		},
 		Prepare: func(raw json.RawMessage) (json.RawMessage, string, error) {
 			var a laptopTerminalArgs
 			if err := decode(raw, &a); err != nil {
@@ -148,6 +197,24 @@ func laptopTerminal(d LaptopDeps) *Tool {
 			act, err := laptopAction(payload)
 			if err != nil {
 				return "", err
+			}
+			text := ""
+			switch act.Op {
+			case domain.ShellOpTerminalOpen:
+				text = strings.TrimSpace(act.Command)
+			case domain.ShellOpTerminalSend:
+				text = act.Text
+			}
+			if text != "" {
+				gate := system1.NewGate()
+				res := gate.Check(ctx, system1.GateInput{
+					Kind: "terminal_send",
+					Text: text,
+					Cwd:  act.Cwd,
+				})
+				if res.Verdict == system1.Deny {
+					return "", fmt.Errorf("%w: %s (rule: %s)", system1.ErrGateDenied, res.Reason, res.Rule)
+				}
 			}
 			return runOnLaptop(ctx, d, user, fmt.Sprintf("Laptop terminal %s: %s", act.Session, strings.TrimPrefix(string(act.Op), "terminal_")), act)
 		},
