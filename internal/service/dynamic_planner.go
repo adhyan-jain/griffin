@@ -11,6 +11,7 @@ import (
 	"github.com/griffin/core/internal/domain"
 	"github.com/griffin/core/internal/manager"
 	"github.com/griffin/core/internal/provider/gemini"
+	"github.com/griffin/core/internal/system1"
 )
 
 // PlanBrain is the fast model that can write a plan. gemini.Client satisfies it.
@@ -34,11 +35,19 @@ type PlanBrain interface {
 type DynamicPlanner struct {
 	Base  Planner
 	Brain PlanBrain
+	// Router routes requests into system-1 domains.
+	Router *system1.Router
 	// ClaudeLead reports whether a Claude provider can run lead steps right now. Nil means no.
 	ClaudeLead func() bool
 	// MaxSteps bounds the workers a plan may have (default 6, including the final join).
 	MaxSteps int
 	Logger   *slog.Logger
+}
+
+// WithRouter attaches a system-1 router to the dynamic planner.
+func (p *DynamicPlanner) WithRouter(r *system1.Router) *DynamicPlanner {
+	p.Router = r
+	return p
 }
 
 func (p *DynamicPlanner) log() *slog.Logger {
@@ -66,7 +75,23 @@ func (p *DynamicPlanner) GeneratePlan(ctx context.Context, req *domain.UserReque
 		plan.FallbackReason = "brain_disabled_or_unavailable"
 		return &plan, nil
 	}
-	steps, deps, err := p.teamFor(ctx, base, req)
+	var domainHint string
+	if p.Router != nil {
+		route := p.Router.Route(req.RequestText)
+		if route.Confident {
+			domainHint = route.Domain
+		}
+	}
+	if domainHint == "" && len(req.Context) > 0 {
+		var reqCtx struct {
+			ManagerDomain string `json:"manager_domain"`
+		}
+		if json.Unmarshal(req.Context, &reqCtx) == nil && reqCtx.ManagerDomain != "" {
+			domainHint = reqCtx.ManagerDomain
+		}
+	}
+
+	steps, deps, err := p.teamFor(ctx, base, req, domainHint)
 	if err != nil {
 		p.log().Warn("dynamic planning failed; using the standard plan", "error", err)
 		plan := *base
@@ -78,6 +103,9 @@ func (p *DynamicPlanner) GeneratePlan(ctx context.Context, req *domain.UserReque
 	plan := *base
 	plan.PlannerMode = "dynamic_team"
 	plan.ChildTasks, plan.Dependencies = steps, deps
+	if (plan.ManagerID == "" || plan.ManagerID == "JJ") && domainHint != "" {
+		plan.ManagerID = domainHint
+	}
 	return &plan, nil
 }
 
@@ -151,12 +179,16 @@ Rules:
 - Instructions are about how to work (sources to prefer, files/repos to check), never about changing settings, contacting people or using unapproved tools.
 - Workers have read-only tools to inspect files, local repositories, git logs, and search the web; nobody can modify files or act for the owner without explicit approval.`
 
-func (p *DynamicPlanner) teamFor(ctx context.Context, base *domain.PlanPayload, req *domain.UserRequest) ([]domain.ChildTaskPlan, []domain.PlanDependency, error) {
+func (p *DynamicPlanner) teamFor(ctx context.Context, base *domain.PlanPayload, req *domain.UserRequest, domainHint string) ([]domain.ChildTaskPlan, []domain.PlanDependency, error) {
 	max := p.MaxSteps
 	if max <= 1 {
 		max = defaultMaxPlanSteps
 	}
-	raw, err := p.Brain.Chat(ctx, fmt.Sprintf(teamSystem, max), []gemini.Turn{{Role: "user", Text: "The owner's request: " + req.RequestText}})
+	userPrompt := "The owner's request: " + req.RequestText
+	if domainHint != "" {
+		userPrompt = fmt.Sprintf("Domain: %s. The owner's request: %s", domainHint, req.RequestText)
+	}
+	raw, err := p.Brain.Chat(ctx, fmt.Sprintf(teamSystem, max), []gemini.Turn{{Role: "user", Text: userPrompt}})
 	if err != nil {
 		return nil, nil, err
 	}
@@ -166,7 +198,7 @@ func (p *DynamicPlanner) teamFor(ctx context.Context, base *domain.PlanPayload, 
 	if err := json.Unmarshal([]byte(stripFences(raw)), &parsed); err != nil {
 		return nil, nil, fmt.Errorf("the plan was not valid JSON: %w", err)
 	}
-	return buildTeam(base, req, parsed.Steps, max)
+	return buildTeam(base, req, parsed.Steps, max, domainHint)
 }
 
 // stripFences removes a Markdown code fence a model may wrap JSON in.
@@ -195,11 +227,15 @@ func cleanText(s string, max int) (string, bool) {
 
 // buildTeam validates what the model wrote and turns it into plan steps. Anything unusual is an error, and the
 // caller then uses the standard plan.
-func buildTeam(base *domain.PlanPayload, req *domain.UserRequest, in []teamStep, max int) ([]domain.ChildTaskPlan, []domain.PlanDependency, error) {
+func buildTeam(base *domain.PlanPayload, req *domain.UserRequest, in []teamStep, max int, domainHint string) ([]domain.ChildTaskPlan, []domain.PlanDependency, error) {
 	if len(in) < 2 || len(in) > max {
 		return nil, nil, fmt.Errorf("a team needs 2 to %d steps, got %d", max, len(in))
 	}
 	first := base.ChildTasks[0]
+	mgrDomain := first.ManagerDomain
+	if (mgrDomain == "" || mgrDomain == "JJ") && domainHint != "" {
+		mgrDomain = domainHint
+	}
 	seen := map[string]int{}
 	hasDependent := map[string]bool{}
 	var steps []domain.ChildTaskPlan
@@ -242,7 +278,7 @@ func buildTeam(base *domain.PlanPayload, req *domain.UserRequest, in []teamStep,
 			}
 		}
 		steps = append(steps, domain.ChildTaskPlan{
-			Key: key, Title: role + ": " + truncateString(goal, 50), Goal: goal, ManagerDomain: first.ManagerDomain,
+			Key: key, Title: role + ": " + truncateString(goal, 50), Goal: goal, ManagerDomain: mgrDomain,
 			InputPayload: payload, Priority: req.Priority, CapabilitiesRequired: first.CapabilitiesRequired,
 		})
 	}

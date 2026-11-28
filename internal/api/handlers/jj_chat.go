@@ -19,6 +19,7 @@ import (
 	"github.com/griffin/core/internal/domain"
 	"github.com/griffin/core/internal/runner"
 	"github.com/griffin/core/internal/service"
+	"github.com/griffin/core/internal/system1"
 )
 
 const (
@@ -70,8 +71,16 @@ type JJChatHandler struct {
 	reminders *service.Reminders
 	// agent answers with typed tools before the old path; nil leaves chat as it was.
 	agent ChatAgent
+	// router provides fast system-1 domain routing.
+	router *system1.Router
 	// now is the clock; nil means time.Now.
 	now func() time.Time
+}
+
+// WithRouter provides a custom or shared system-1 router.
+func (h *JJChatHandler) WithRouter(r *system1.Router) *JJChatHandler {
+	h.router = r
+	return h
 }
 
 // WithCommands lets chat handle task listings, approvals, and steering directly.
@@ -161,7 +170,8 @@ func (h *JJChatHandler) WithProfiles(p ProfileStore) *JJChatHandler {
 // NewJJChatHandler constructs a JJChatHandler. objectives may be nil, in which case every
 // message is handled as a conversation.
 func NewJJChatHandler(tasks ChatTaskStore, objectives ObjectiveSubmitter, wakeup RunnerWakeup, scaleToZeroEnabled bool) *JJChatHandler {
-	return &JJChatHandler{tasks: tasks, objectives: objectives, wakeup: wakeup, scaleToZeroEnabled: scaleToZeroEnabled}
+	r, _ := system1.NewRouter()
+	return &JJChatHandler{tasks: tasks, objectives: objectives, wakeup: wakeup, scaleToZeroEnabled: scaleToZeroEnabled, router: r}
 }
 
 type chatImageData struct {
@@ -540,6 +550,16 @@ func (h *JJChatHandler) postObjectiveIn(w http.ResponseWriter, r *http.Request, 
 		ctxMap[k] = v
 	}
 
+	var domainRoute system1.Route
+	if h.router != nil {
+		domainRoute = h.router.Route(message)
+	}
+	if domainRoute.Confident {
+		if _, exists := ctxMap["manager_domain"]; !exists {
+			ctxMap["manager_domain"] = domainRoute.Domain
+		}
+	}
+
 	// MULTI-TASK HANDLING: When 2 or more independent tasks are provided,
 	// create separate, independent tasks for each one!
 	if len(tasks) > 1 {
@@ -568,6 +588,12 @@ func (h *JJChatHandler) postObjectiveIn(w http.ResponseWriter, r *http.Request, 
 			}
 			if t.ManagerDomain != "" {
 				taskCtx["manager_domain"] = t.ManagerDomain
+			} else if h.router != nil {
+				tRoute := h.router.Route(tGoal)
+				if tRoute.Confident {
+					taskCtx["manager_domain"] = tRoute.Domain
+					t.ManagerDomain = tRoute.Domain
+				}
 			}
 			taskCtxPayload, _ := json.Marshal(taskCtx)
 
@@ -654,9 +680,16 @@ func (h *JJChatHandler) postObjectiveIn(w http.ResponseWriter, r *http.Request, 
 	if len(tasks) == 1 {
 		if tasks[0].ManagerDomain != "" {
 			ctxMap["manager_domain"] = tasks[0].ManagerDomain
+		} else if domainRoute.Confident {
+			ctxMap["manager_domain"] = domainRoute.Domain
+			tasks[0].ManagerDomain = domainRoute.Domain
 		}
 		if strings.TrimSpace(tasks[0].Goal) != "" {
 			reqText = tasks[0].Goal
+		}
+	} else if len(tasks) == 0 && domainRoute.Confident {
+		if _, exists := ctxMap["manager_domain"]; !exists {
+			ctxMap["manager_domain"] = domainRoute.Domain
 		}
 	}
 	ctxPayload, _ := json.Marshal(ctxMap)
@@ -708,11 +741,15 @@ func (h *JJChatHandler) postObjectiveIn(w http.ResponseWriter, r *http.Request, 
 		if title == "" {
 			title = truncateRunes(reqText, 60)
 		}
+		mgrDomain := tasks[0].ManagerDomain
+		if mgrDomain == "" && domainRoute.Confident {
+			mgrDomain = domainRoute.Domain
+		}
 		task := &domain.Task{
 			UserID:        userID,
 			Title:         title,
 			Goal:          reqText,
-			ManagerDomain: tasks[0].ManagerDomain,
+			ManagerDomain: mgrDomain,
 			Priority:      req.Priority,
 			Status:        domain.TaskStatusQueued,
 			InputPayload:  ctxPayload,
@@ -857,6 +894,12 @@ func (h *JJChatHandler) runBrainTurn(w http.ResponseWriter, r *http.Request, use
 		"context":         contextPayload,
 		"host_not_before": hostNotBefore.Format(time.RFC3339Nano),
 		"requires":        []string{domain.HostCapJJBrain},
+	}
+	if h.router != nil {
+		route := h.router.Route(message)
+		if route.Confident {
+			body["domain_hint"] = route.Domain
+		}
 	}
 	payload, err := json.Marshal(body)
 	if err != nil {

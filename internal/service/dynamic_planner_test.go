@@ -10,6 +10,7 @@ import (
 	"github.com/griffin/core/internal/domain"
 	"github.com/griffin/core/internal/manager"
 	"github.com/griffin/core/internal/provider/gemini"
+	"github.com/griffin/core/internal/system1"
 )
 
 type stubBase struct{ plan *domain.PlanPayload }
@@ -187,5 +188,49 @@ func TestWhenClaudeCanLeadTheWholeJobIsOneLeadStep(t *testing.T) {
 	plan, _ = (&DynamicPlanner{Base: stubBase{base}, Brain: &stubBrain{on: true, reply: goodTeam}, ClaudeLead: func() bool { return false }}).GeneratePlan(context.Background(), req, nil)
 	if len(plan.ChildTasks) != 3 {
 		t.Errorf("without Claude the on-the-spot team is used: %d steps", len(plan.ChildTasks))
+	}
+}
+
+func TestDynamicPlanner_RouterDomainHint(t *testing.T) {
+	router, err := system1.NewRouter()
+	if err != nil {
+		t.Fatalf("failed to load router: %v", err)
+	}
+
+	brain := &stubBrain{on: true, reply: goodTeam}
+	base := &domain.PlanPayload{
+		ManagerID: "JJ",
+		ChildTasks: []domain.ChildTaskPlan{{
+			Key: "task_1", Title: "t", Goal: "g", ManagerDomain: "JJ",
+			InputPayload: json.RawMessage(`{}`),
+		}},
+	}
+
+	engReq := &domain.UserRequest{
+		RequestText: "fix race condition in concurrent map access in worker pool",
+		Priority:    domain.TaskPriorityNormalP2,
+		Context:     json.RawMessage(`{"conversation_id":"c1"}`),
+	}
+
+	planner := (&DynamicPlanner{
+		Base:  stubBase{base},
+		Brain: brain,
+	}).WithRouter(router)
+
+	plan, err := planner.GeneratePlan(context.Background(), engReq, nil)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	if !strings.Contains(brain.asked, "Domain: engineering") {
+		t.Errorf("expected brain prompt to contain 'Domain: engineering', got: %s", brain.asked)
+	}
+	if plan.ManagerID != "engineering" {
+		t.Errorf("expected plan.ManagerID to be 'engineering', got %s", plan.ManagerID)
+	}
+	for _, st := range plan.ChildTasks {
+		if st.ManagerDomain != "engineering" {
+			t.Errorf("expected step %s ManagerDomain to be 'engineering', got %s", st.Key, st.ManagerDomain)
+		}
 	}
 }

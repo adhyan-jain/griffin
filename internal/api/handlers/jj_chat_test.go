@@ -16,9 +16,11 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/griffin/core/internal/agent"
 	"github.com/griffin/core/internal/api/middleware"
 	"github.com/griffin/core/internal/domain"
 	"github.com/griffin/core/internal/runner"
+	"github.com/griffin/core/internal/system1"
 )
 
 type fakeChatStore struct {
@@ -465,4 +467,83 @@ func TestJJChat_SteeringMultipleActiveTasks_AsksClarification(t *testing.T) {
 	assert.Contains(t, env.Data.Response, "Multiple tasks are currently running")
 	assert.Contains(t, env.Data.Response, "Research LLM Agents")
 	assert.Contains(t, env.Data.Response, "Write weekly newsletter")
+}
+
+type stubChatAgent struct {
+	reply string
+}
+
+func (s *stubChatAgent) Run(ctx context.Context, in agent.Input) (*agent.Result, error) {
+	return &agent.Result{Reply: s.reply}, nil
+}
+func (s *stubChatAgent) Undo(ctx context.Context, userID uuid.UUID, actionID string) (string, error) {
+	return "", nil
+}
+func (s *stubChatAgent) BrainContext(ctx context.Context, userID, convID uuid.UUID) (string, error) {
+	return "context", nil
+}
+func (s *stubChatAgent) RecordUserTurn(ctx context.Context, userID, convID uuid.UUID, message string) (uuid.UUID, error) {
+	return uuid.New(), nil
+}
+func (s *stubChatAgent) CompleteJJTurn(ctx context.Context, task *domain.Task, rawOutput json.RawMessage) (json.RawMessage, error) {
+	return rawOutput, nil
+}
+func (s *stubChatAgent) FailJJTurn(ctx context.Context, task *domain.Task, reason string) (json.RawMessage, error) {
+	return nil, nil
+}
+func (s *stubChatAgent) CompleteAgentJob(ctx context.Context, task *domain.Task, output json.RawMessage) error {
+	return nil
+}
+func (s *stubChatAgent) FailAgentJob(ctx context.Context, task *domain.Task, reason string) error {
+	return nil
+}
+
+func TestJJChat_RouterDomainHintToJJTurn(t *testing.T) {
+	router, err := system1.NewRouter()
+	require.NoError(t, err)
+
+	h, s, _ := newChat(nil, false)
+	h.WithRouter(router)
+	h.WithDeviceCheck(func(ctx context.Context, userID uuid.UUID, caps []string) bool {
+		return true // simulate live brain device
+	})
+	h.agent = &stubChatAgent{reply: "agent response"}
+
+	user := uuid.New()
+	code, env := sendChat(t, h, user, `{"message":"fix race condition in concurrent map access in worker pool"}`, nil)
+	require.Equal(t, http.StatusOK, code)
+	assert.Equal(t, "conversation", env.Data.Kind)
+
+	require.Len(t, s.tasks, 1)
+	task := s.tasks[0]
+	assert.Equal(t, "JJ", task.ManagerDomain)
+	assert.Contains(t, task.Title, "JJ TURN - ")
+
+	var payload struct {
+		DomainHint string `json:"domain_hint"`
+	}
+	err = json.Unmarshal(task.InputPayload, &payload)
+	require.NoError(t, err)
+	assert.Equal(t, "engineering", payload.DomainHint)
+}
+
+func TestJJChat_RouterAttachesManagerDomainToObjective(t *testing.T) {
+	router, err := system1.NewRouter()
+	require.NoError(t, err)
+
+	h, _, o := newChat(nil, false)
+	h.WithRouter(router)
+	user := uuid.New()
+
+	// An objective that has confident domain route
+	msg := "calculate my total monthly expenses and categorize spending"
+	h.postObjectiveIn(httptest.NewRecorder(), httptest.NewRequest("POST", "/", nil), user, uuid.New(), msg, JJMessageRequest{Message: msg}, nil, "Jarvis", nil, nil)
+
+	require.NotNil(t, o.last)
+	var ctxMap struct {
+		ManagerDomain string `json:"manager_domain"`
+	}
+	err = json.Unmarshal(o.last.Context, &ctxMap)
+	require.NoError(t, err)
+	assert.Equal(t, "finance", ctxMap.ManagerDomain)
 }
