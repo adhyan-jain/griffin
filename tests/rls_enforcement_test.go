@@ -708,3 +708,152 @@ func TestEditPendingApprovalRebindsTheDigest(t *testing.T) {
 		t.Fatalf("approval and task must agree on the edited action: %q %s", act.Text, got.ActionType)
 	}
 }
+
+func TestRLSIso_Migration000029_NewTables(t *testing.T) {
+	e := setupRLS(t, 4, "")
+	ctx := context.Background()
+	userA := CreateTestUser(t, e.DB, "user_a_m29@example.com")
+	userB := CreateTestUser(t, e.DB, "user_b_m29@example.com")
+
+	// Create task for userA
+	taskA := &domain.Task{
+		UserID:        userA,
+		ManagerDomain: "JJ",
+		Title:         "Task A",
+		Goal:          "Goal A",
+		Priority:      domain.TaskPriorityNormalP2,
+		Status:        domain.TaskStatusRunning,
+	}
+	taskA, err := e.TaskRepo.CreateTask(ctx, taskA)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. permission_memory
+	txA, err := e.UserTx.Begin(ctx, userA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = txA.Exec(ctx, `INSERT INTO permission_memory (user_id, permission_key, action_class) VALUES ($1, $2, $3)`,
+		userA, "send_email:recruiter@example.com", "send")
+	if err != nil {
+		t.Fatalf("insert permission_memory: %v", err)
+	}
+	if err := txA.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	// User B must see 0 rows
+	txB, err := e.UserTx.Begin(ctx, userB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var countPM int
+	if err := txB.QueryRow(ctx, `SELECT count(*) FROM permission_memory`).Scan(&countPM); err != nil {
+		t.Fatal(err)
+	}
+	if countPM != 0 {
+		t.Fatalf("User B saw %d rows in permission_memory, want 0", countPM)
+	}
+	// User B trying to write a row for userA fails WITH CHECK policy
+	_, err = txB.Exec(ctx, `INSERT INTO permission_memory (user_id, permission_key, action_class) VALUES ($1, $2, $3)`,
+		userA, "send_email:leak@example.com", "send")
+	if err == nil {
+		t.Fatal("User B writing for User A in permission_memory must fail RLS")
+	}
+	_ = txB.Rollback(ctx)
+
+	// Check constraint: invalid action_class
+	txA, _ = e.UserTx.Begin(ctx, userA)
+	_, err = txA.Exec(ctx, `INSERT INTO permission_memory (user_id, permission_key, action_class) VALUES ($1, $2, $3)`,
+		userA, "invalid:key", "invalid_class")
+	if err == nil {
+		t.Fatal("invalid action_class must be rejected by CHECK constraint")
+	}
+	_ = txA.Rollback(ctx)
+
+	// 2. roadblocks
+	txA, _ = e.UserTx.Begin(ctx, userA)
+	_, err = txA.Exec(ctx, `INSERT INTO roadblocks (user_id, task_id, question, options, allows_custom_input) VALUES ($1, $2, $3, $4, $5)`,
+		userA, taskA.ID, "Which approach should I take?", json.RawMessage(`["Option A", "Option B"]`), true)
+	if err != nil {
+		t.Fatalf("insert roadblock: %v", err)
+	}
+	if err := txA.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	// Unique open roadblock constraint
+	txA, _ = e.UserTx.Begin(ctx, userA)
+	_, err = txA.Exec(ctx, `INSERT INTO roadblocks (user_id, task_id, question, options) VALUES ($1, $2, $3, $4)`,
+		userA, taskA.ID, "Second open question?", json.RawMessage(`["Opt 1"]`))
+	if err == nil {
+		t.Fatal("two open roadblocks for the same task must violate unique index")
+	}
+	_ = txA.Rollback(ctx)
+
+	// User B cannot see user A's roadblock
+	txB, _ = e.UserTx.Begin(ctx, userB)
+	var countRB int
+	if err := txB.QueryRow(ctx, `SELECT count(*) FROM roadblocks`).Scan(&countRB); err != nil {
+		t.Fatal(err)
+	}
+	if countRB != 0 {
+		t.Fatalf("User B saw %d roadblocks, want 0", countRB)
+	}
+	_ = txB.Rollback(ctx)
+
+	// 3. memory_docs
+	txA, _ = e.UserTx.Begin(ctx, userA)
+	_, err = txA.Exec(ctx, `INSERT INTO memory_docs (user_id, kind, content) VALUES ($1, 'soul', 'Adhyan is an engineer.')`, userA)
+	if err != nil {
+		t.Fatalf("insert memory_docs: %v", err)
+	}
+	_ = txA.Commit(ctx)
+
+	txB, _ = e.UserTx.Begin(ctx, userB)
+	var countDocs int
+	if err := txB.QueryRow(ctx, `SELECT count(*) FROM memory_docs`).Scan(&countDocs); err != nil {
+		t.Fatal(err)
+	}
+	if countDocs != 0 {
+		t.Fatalf("User B saw %d memory_docs, want 0", countDocs)
+	}
+	_ = txB.Rollback(ctx)
+
+	// 4. task_quality
+	txA, _ = e.UserTx.Begin(ctx, userA)
+	_, err = txA.Exec(ctx, `INSERT INTO task_quality (task_id, user_id, score, verdict) VALUES ($1, $2, 0.95, 'OK')`, taskA.ID, userA)
+	if err != nil {
+		t.Fatalf("insert task_quality: %v", err)
+	}
+	_ = txA.Commit(ctx)
+
+	txB, _ = e.UserTx.Begin(ctx, userB)
+	var countQual int
+	if err := txB.QueryRow(ctx, `SELECT count(*) FROM task_quality`).Scan(&countQual); err != nil {
+		t.Fatal(err)
+	}
+	if countQual != 0 {
+		t.Fatalf("User B saw %d task_quality rows, want 0", countQual)
+	}
+	_ = txB.Rollback(ctx)
+
+	// 5. task_usage
+	txA, _ = e.UserTx.Begin(ctx, userA)
+	_, err = txA.Exec(ctx, `INSERT INTO task_usage (user_id, task_id, engine, model, input_tokens, output_tokens) VALUES ($1, $2, 'agy_laptop', 'flash', 100, 50)`, userA, taskA.ID)
+	if err != nil {
+		t.Fatalf("insert task_usage: %v", err)
+	}
+	_ = txA.Commit(ctx)
+
+	txB, _ = e.UserTx.Begin(ctx, userB)
+	var countUsage int
+	if err := txB.QueryRow(ctx, `SELECT count(*) FROM task_usage`).Scan(&countUsage); err != nil {
+		t.Fatal(err)
+	}
+	if countUsage != 0 {
+		t.Fatalf("User B saw %d task_usage rows, want 0", countUsage)
+	}
+	_ = txB.Rollback(ctx)
+}

@@ -27,6 +27,7 @@ const (
 	TaskStatusFailed                  TaskStatus = "FAILED"
 	TaskStatusCancelled               TaskStatus = "CANCELLED"
 	TaskStatusBlockedAwaitingProvider TaskStatus = "BLOCKED_AWAITING_PROVIDER"
+	TaskStatusBlockedAwaitingInput    TaskStatus = "BLOCKED_AWAITING_INPUT"
 )
 
 // TaskPriority represents priority tier for task scheduling.
@@ -181,11 +182,12 @@ var taskTransitions = map[TaskStatus][]TaskStatus{
 	TaskStatusRouted:                  {TaskStatusQueued, TaskStatusWaitingForDependency, TaskStatusCancelled},
 	TaskStatusWaitingForDependency:    {TaskStatusQueued, TaskStatusAwaitingApproval, TaskStatusCancelled},
 	TaskStatusQueued:                  {TaskStatusRunning, TaskStatusAwaitingApproval, TaskStatusCancelled},
-	TaskStatusRunning:                 {TaskStatusVerifying, TaskStatusCompleted, TaskStatusAwaitingApproval, TaskStatusRetrying, TaskStatusFailed, TaskStatusCancelled, TaskStatusBlockedAwaitingProvider},
+	TaskStatusRunning:                 {TaskStatusVerifying, TaskStatusCompleted, TaskStatusAwaitingApproval, TaskStatusRetrying, TaskStatusFailed, TaskStatusCancelled, TaskStatusBlockedAwaitingProvider, TaskStatusBlockedAwaitingInput},
 	TaskStatusVerifying:               {TaskStatusCompleted, TaskStatusFailed, TaskStatusRetrying, TaskStatusCancelled},
 	TaskStatusAwaitingApproval:        {TaskStatusQueued, TaskStatusWaitingForDependency, TaskStatusRunning, TaskStatusCancelled},
 	TaskStatusRetrying:                {TaskStatusQueued, TaskStatusRunning, TaskStatusCancelled},
 	TaskStatusBlockedAwaitingProvider: {TaskStatusQueued, TaskStatusRunning, TaskStatusCancelled, TaskStatusFailed},
+	TaskStatusBlockedAwaitingInput:    {TaskStatusQueued, TaskStatusFailed, TaskStatusCancelled},
 	TaskStatusCompleted:               {},
 	TaskStatusFailed:                  {TaskStatusQueued, TaskStatusWaitingForDependency},
 	TaskStatusCancelled:               {TaskStatusQueued, TaskStatusWaitingForDependency},

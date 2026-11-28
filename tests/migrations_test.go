@@ -235,3 +235,67 @@ func embeddedMigrationCount() int {
 	ups, _ := fs.Glob(migrations.FS, "*.up.sql")
 	return len(ups)
 }
+
+func TestMigrations_000028_000029_UpDownUp(t *testing.T) {
+	db := newScratchDB(t)
+	ctx := context.Background()
+
+	// Initial up to 000029
+	_, err := database.Migrate(ctx, db, migrations.FS, database.MigrateOptions{LocalAuthShim: true})
+	if err != nil {
+		t.Fatalf("migrate up: %v", err)
+	}
+
+	// Down 000029
+	down29, err := fs.ReadFile(migrations.FS, "000029_permission_memory_roadblocks_memory_docs.down.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Pool.Exec(ctx, string(down29)); err != nil {
+		t.Fatalf("down 000029 failed: %v", err)
+	}
+
+	// Down 000028
+	down28, err := fs.ReadFile(migrations.FS, "000028_task_status_awaiting_input.down.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Pool.Exec(ctx, string(down28)); err != nil {
+		t.Fatalf("down 000028 failed: %v", err)
+	}
+
+	// Verify tables dropped
+	if n := count(t, db, "SELECT count(*) FROM pg_tables WHERE tablename IN ('permission_memory','roadblocks','memory_docs')"); n != 0 {
+		t.Fatalf("expected tables dropped after down, found %d", n)
+	}
+
+	// Up 000028
+	up28, err := fs.ReadFile(migrations.FS, "000028_task_status_awaiting_input.up.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Pool.Exec(ctx, string(up28)); err != nil {
+		t.Fatalf("up 000028 failed: %v", err)
+	}
+
+	// Up 000029
+	up29, err := fs.ReadFile(migrations.FS, "000029_permission_memory_roadblocks_memory_docs.up.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Pool.Exec(ctx, string(up29)); err != nil {
+		t.Fatalf("up 000029 failed: %v", err)
+	}
+
+	// Verify tables recreated with RLS
+	if n := count(t, db, "SELECT count(*) FROM pg_tables WHERE tablename IN ('permission_memory','roadblocks','memory_docs')"); n != 3 {
+		t.Fatalf("expected 3 tables recreated after up, found %d", n)
+	}
+
+	n := count(t, db, `SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+		WHERE n.nspname='public' AND c.relkind='r' AND c.relname <> 'schema_migrations'
+		AND NOT (c.relrowsecurity AND c.relforcerowsecurity)`)
+	if n != 0 {
+		t.Fatalf("%d public tables lack ENABLE+FORCE row level security after up-down-up", n)
+	}
+}
