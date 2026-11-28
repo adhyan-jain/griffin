@@ -953,3 +953,9 @@ Work rules (non-negotiable):
 After each phase, report: steps done, test results (exact commands and pass counts), deviations, and what needs the
 owner (device grants, deploy approval). Start with Phase 0, step 0.1.
 ```
+
+---
+
+## Deviations
+
+1. **Step 0.1 provision-ec2.sh path**: The RFC references `infra/ops/provision-ec2.sh`. The actual EC2 provisioning script in the repository is at `infra/provision-ec2.sh`. We update `infra/provision-ec2.sh` and add a wrapper script at `infra/ops/provision-ec2.sh` pointing to it.

@@ -12,11 +12,12 @@ export const CAPABILITY_INFO: Record<HostCapability, { label: string; help: stri
   desktop: { label: "Control the desktop", help: "Open apps and control media on the computer." },
   phone_ui: { label: "Use any app on the phone", help: "Taps and types in other apps for jobs you give it, and asks before anything is sent. Needs Griffin phone control turned on in Accessibility." },
   messaging: { label: "Use WhatsApp", help: "Read and send WhatsApp messages, through WhatsApp Web or your phone. Sending asks you first." },
+  jj_brain: { label: "JJ's Brain (Antigravity)", help: "Runs JJ chat turns through Antigravity with Griffin tools over MCP." },
 };
 
 /** Capabilities the current build can actually back. */
 export const BACKED_BY_BUILD: Record<HostKind, HostCapability[]> = {
-  laptop: ["agent", "messaging", "web", "browser"],
+  laptop: ["agent", "messaging", "web", "browser", "jj_brain"],
   phone: ["messaging", "phone_apps", "sms", "calls", "phone_ui"],
 };
 

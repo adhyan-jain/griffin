@@ -11,13 +11,42 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 )
 
+func resolveToken() string {
+	if tok := strings.TrimSpace(os.Getenv("GRIFFIN_HOST_TOKEN")); tok != "" {
+		return tok
+	}
+	if tok := strings.TrimSpace(os.Getenv("GRIFFIN_WORKER_KEY")); tok != "" {
+		return tok
+	}
+	file := strings.TrimSpace(os.Getenv("GRIFFIN_HOST_TOKEN_FILE"))
+	if file == "" {
+		if home, err := os.UserHomeDir(); err == nil {
+			file = filepath.Join(home, ".griffin-host", "token")
+		}
+	}
+	if file != "" {
+		if strings.HasPrefix(file, "~/") {
+			if home, err := os.UserHomeDir(); err == nil {
+				file = filepath.Join(home, file[2:])
+			}
+		}
+		if b, err := os.ReadFile(file); err == nil {
+			return strings.TrimSpace(string(b))
+		}
+	}
+	return ""
+}
+
 func main() {
-	api, tok, task := strings.TrimSpace(os.Getenv("GRIFFIN_API_URL")), strings.TrimSpace(os.Getenv("GRIFFIN_HOST_TOKEN")), strings.TrimSpace(os.Getenv("GRIFFIN_TASK_ID"))
+	api := strings.TrimSpace(os.Getenv("GRIFFIN_API_URL"))
+	tok := resolveToken()
+	task := strings.TrimSpace(os.Getenv("GRIFFIN_TASK_ID"))
 	if api == "" || tok == "" || task == "" {
-		fmt.Fprintln(os.Stderr, "griffin-mcp: GRIFFIN_API_URL, GRIFFIN_HOST_TOKEN and GRIFFIN_TASK_ID are required")
+		fmt.Fprintln(os.Stderr, "griffin-mcp: GRIFFIN_API_URL, token (GRIFFIN_HOST_TOKEN / GRIFFIN_HOST_TOKEN_FILE / GRIFFIN_WORKER_KEY) and GRIFFIN_TASK_ID are required")
 		os.Exit(2)
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)

@@ -24,6 +24,7 @@ import (
 	"github.com/griffin/core/internal/config"
 	"github.com/griffin/core/internal/database"
 	"github.com/griffin/core/internal/domain"
+	"github.com/griffin/core/internal/hostagent"
 	"github.com/griffin/core/internal/manager"
 	"github.com/griffin/core/internal/playbooks"
 	alumniplaybook "github.com/griffin/core/internal/playbooks/alumni"
@@ -422,7 +423,12 @@ func main() {
 				}
 			}(w)
 		}
-		logger.Info("Spawned background task workers", "count", workerLoops, "provider", executor.Name())
+		workerCaps := []string{domain.HostCapAgent}
+		if hostagent.IsJJBrainSupported() {
+			workerCaps = append(workerCaps, domain.HostCapJJBrain)
+			logger.Info("Worker jj_brain capability enabled", "capabilities", workerCaps)
+		}
+		logger.Info("Spawned background task workers", "count", workerLoops, "provider", executor.Name(), "capabilities", workerCaps)
 
 		// If running in dedicated worker mode with scale-to-zero, enable IdleShutdownMonitor
 		if cfg.GriffinMode == "worker" && cfg.ScaleToZeroEnabled {

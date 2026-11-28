@@ -126,3 +126,6 @@ aws ec2 wait instance-running ${PROFILE_ARG} --region "${REGION}" --instance-ids
 echo "[5/5] Instance is running!"
 echo "Connect via SSM Session Manager using:"
 echo "aws ssm start-session --target ${INSTANCE_ID} --region ${REGION}"
+echo ""
+echo "Post-provisioning step (JJ Brain MCP registration):"
+echo "su - griffin -c 'agy mcp add -e GRIFFIN_API_URL=\${GRIFFIN_API_URL} -e GRIFFIN_WORKER_KEY=\${GRIFFIN_WORKER_KEY} griffin -- /opt/griffin/griffin-mcp'"

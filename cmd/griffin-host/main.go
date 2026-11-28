@@ -57,6 +57,15 @@ var Version = "dev"
 // cannot back would be handed a step it would then answer as plain text, which is a false completion.
 var backedCapabilities = map[string]bool{domain.HostCapAgent: true}
 
+var checkJJBrainSupported = func(logger *slog.Logger) bool {
+	check := hostagent.DefaultJJBrainCheck()
+	ok, err := check.Check(context.Background())
+	if err != nil && logger != nil {
+		logger.Debug("jj_brain capability not backed", "reason", err)
+	}
+	return ok
+}
+
 func main() {
 	check := flag.Bool("check", false, "verify configuration, token, API and agent, then exit")
 	showVersion := flag.Bool("version", false, "print the version and exit")
@@ -135,6 +144,11 @@ func run(logger *slog.Logger, check bool) error {
 	}
 	// Files and vault: backed by the host's filesystem and S3 Vault mirror.
 	backedCapabilities[domain.HostCapFiles] = true
+	// JJ brain: Antigravity as JJ's brain with Griffin tools over MCP (ADR-145 / RFC P0.1).
+	// Advertised only when agy is on PATH, griffin-mcp is installed, and griffin is registered in agy's MCP config.
+	if execKind == "agy" && checkJJBrainSupported(logger) {
+		backedCapabilities[domain.HostCapJJBrain] = true
+	}
 	caps, err := parseCapabilities(envOr("HOST_CAPABILITIES", domain.HostCapAgent), execKind == "mock")
 	if err != nil {
 		return err

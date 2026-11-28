@@ -39,6 +39,8 @@ const (
 	// HostCapPhoneUI is operating any app on the phone through its screen (an accessibility service), one step
 	// at a time, stopping before anything is sent. It is the phone's counterpart of the browser capability.
 	HostCapPhoneUI = "phone_ui"
+	// HostCapJJBrain runs JJ chat turns through Antigravity with Griffin tools over MCP (ADR-145 / RFC P0.1).
+	HostCapJJBrain = "jj_brain"
 )
 
 // AllHostCapabilities is the set of recognized host capabilities.
@@ -54,6 +56,7 @@ var AllHostCapabilities = map[string]bool{
 	HostCapWeb:       true,
 	HostCapDesktop:   true,
 	HostCapPhoneUI:   true,
+	HostCapJJBrain:   true,
 }
 
 const (

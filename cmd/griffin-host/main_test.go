@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/griffin/core/internal/domain"
 )
 
 func TestValidateAPIURL(t *testing.T) {
@@ -28,7 +30,7 @@ func TestParseCapabilitiesRefusesWhatThisBuildCannotBack(t *testing.T) {
 	if caps, err := parseCapabilities("agent", false); err != nil || len(caps) != 1 {
 		t.Fatalf("agent must be accepted: %v %v", caps, err)
 	}
-	for _, raw := range []string{"agent,browser", "shell", "phone_apps"} {
+	for _, raw := range []string{"agent,browser", "shell", "phone_apps", "jj_brain"} {
 		if _, err := parseCapabilities(raw, false); err == nil || !strings.Contains(err.Error(), "no implementation") {
 			t.Errorf("%q must be refused (a false completion otherwise), got %v", raw, err)
 		}
@@ -41,6 +43,58 @@ func TestParseCapabilitiesRefusesWhatThisBuildCannotBack(t *testing.T) {
 	}
 	if caps, err := parseCapabilities("agent,browser", true); err != nil || len(caps) != 2 {
 		t.Errorf("the mock executor may advertise anything for development: %v %v", caps, err)
+	}
+}
+
+func TestHostCapJJBrainAdvertisingTable(t *testing.T) {
+	origCheck := checkJJBrainSupported
+	origBacked := backedCapabilities[domain.HostCapJJBrain]
+	defer func() {
+		checkJJBrainSupported = origCheck
+		backedCapabilities[domain.HostCapJJBrain] = origBacked
+	}()
+
+	tests := []struct {
+		name          string
+		checkResult   bool
+		shouldBeAdded bool
+	}{
+		{
+			name:          "prerequisites not met: not advertised",
+			checkResult:   false,
+			shouldBeAdded: false,
+		},
+		{
+			name:          "all prerequisites met: advertised",
+			checkResult:   true,
+			shouldBeAdded: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			checkJJBrainSupported = func(logger *slog.Logger) bool {
+				return tt.checkResult
+			}
+			delete(backedCapabilities, domain.HostCapJJBrain)
+			if checkJJBrainSupported(nil) {
+				backedCapabilities[domain.HostCapJJBrain] = true
+			}
+
+			caps, err := parseCapabilities("agent,jj_brain", false)
+			if tt.shouldBeAdded {
+				if err != nil {
+					t.Fatalf("expected jj_brain to be accepted, got error: %v", err)
+				}
+				if len(caps) != 2 {
+					t.Fatalf("expected 2 capabilities, got %v", caps)
+				}
+			} else {
+				if err == nil {
+					t.Fatalf("expected jj_brain to be refused when prerequisites not met")
+				}
+			}
+		})
 	}
 }
 
