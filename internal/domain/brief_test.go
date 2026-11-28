@@ -68,3 +68,36 @@ func TestBriefOrdersByUrgencyAndSaysWhenEmpty(t *testing.T) {
 		t.Fatalf("%+v", e)
 	}
 }
+
+func TestBriefWithRepliesNeedingYouAndDeadlines(t *testing.T) {
+	now := time.Date(2026, 11, 28, 8, 0, 0, 0, time.UTC)
+	src := BriefSource{
+		Now: now,
+		RepliesNeedingYou: []string{
+			"Interview Invitation: Razorpay SDE Intern: Hi Adhyan, we were impressed...",
+		},
+		Deadlines: []string{
+			"Razorpay Assessment (due 30 Nov 2026 23:59 IST) - https://hackerrank.com/test/rzp-4821",
+		},
+	}
+
+	b := BuildBrief(src)
+	if len(b.Plan) != 2 {
+		t.Fatalf("expected 2 items in plan, got %d: %v", len(b.Plan), b.Plan)
+	}
+	if len(b.RepliesNeedingYou) != 1 || !strings.Contains(b.RepliesNeedingYou[0], "Razorpay SDE Intern") {
+		t.Errorf("unexpected RepliesNeedingYou: %v", b.RepliesNeedingYou)
+	}
+	if len(b.Deadlines) != 1 || !strings.Contains(b.Deadlines[0], "30 Nov 2026 23:59 IST") {
+		t.Errorf("unexpected Deadlines: %v", b.Deadlines)
+	}
+	if !strings.HasPrefix(b.Plan[0], "Reply needing you:") {
+		t.Errorf("expected plan item 0 to start with 'Reply needing you:', got %q", b.Plan[0])
+	}
+	if !strings.HasPrefix(b.Plan[1], "Deadline:") {
+		t.Errorf("expected plan item 1 to start with 'Deadline:', got %q", b.Plan[1])
+	}
+	if !strings.Contains(b.Text, "Razorpay SDE Intern") {
+		t.Errorf("expected text to mention Razorpay, got %q", b.Text)
+	}
+}

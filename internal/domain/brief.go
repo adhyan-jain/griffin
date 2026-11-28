@@ -30,24 +30,28 @@ const (
 
 // BriefSource is everything the brief is built from. The caller fills it from the database.
 type BriefSource struct {
-	Now              time.Time
-	Phase            BriefPhase
-	PendingApprovals []string // one line each
-	Replies          []BriefReply
-	FollowUpsDue     []string
-	FailedTasks      []string
-	DsaToday         []*DsaItem
-	CompletedToday   []string // completed tasks today (for evening debrief)
-	NewOpportunities []string // newly staged opportunities or scraper yields
+	Now               time.Time
+	Phase             BriefPhase
+	PendingApprovals  []string // one line each
+	Replies           []BriefReply
+	RepliesNeedingYou []string // inbound replies needing attention (from triage)
+	Deadlines         []string // extracted deadlines (formatted in IST)
+	FollowUpsDue      []string
+	FailedTasks       []string
+	DsaToday          []*DsaItem
+	CompletedToday    []string // completed tasks today (for evening debrief)
+	NewOpportunities  []string // newly staged opportunities or scraper yields
 }
 
 // Brief is the operator summary (morning agenda or evening debrief).
 type Brief struct {
-	Date  string     `json:"date"`
-	Phase BriefPhase `json:"phase,omitempty"`
-	Plan  []string   `json:"plan"`
-	Text  string     `json:"text"`
-	Empty bool       `json:"empty"`
+	Date              string     `json:"date"`
+	Phase             BriefPhase `json:"phase,omitempty"`
+	Plan              []string   `json:"plan"`
+	RepliesNeedingYou []string   `json:"replies_needing_you,omitempty"`
+	Deadlines         []string   `json:"deadlines,omitempty"`
+	Text              string     `json:"text"`
+	Empty             bool       `json:"empty"`
 }
 
 var (
@@ -109,11 +113,16 @@ func AnalyzeReply(r BriefReply, text string) BriefReply {
 	return r
 }
 
-func clipRunes(s string, n int) string {
+// ClipRunes trims a string to at most n runes, appending an ellipsis if trimmed.
+func ClipRunes(s string, n int) string {
 	if r := []rune(s); len(r) > n {
 		return string(r[:n-1]) + "…"
 	}
 	return s
+}
+
+func clipRunes(s string, n int) string {
+	return ClipRunes(s, n)
 }
 
 // BuildBrief orders what needs the owner today. Replies with an assessment or a deadline come first, then
@@ -123,10 +132,18 @@ func BuildBrief(src BriefSource) Brief {
 	if b.Phase == "" {
 		b.Phase = BriefPhaseMorning
 	}
+	b.RepliesNeedingYou = append([]string(nil), src.RepliesNeedingYou...)
+	b.Deadlines = append([]string(nil), src.Deadlines...)
 
 	if src.Phase == BriefPhaseEvening {
 		for _, c := range src.CompletedToday {
 			b.Plan = append(b.Plan, "Completed today: "+c)
+		}
+		for _, r := range src.RepliesNeedingYou {
+			b.Plan = append(b.Plan, "Reply needing you: "+r)
+		}
+		for _, d := range src.Deadlines {
+			b.Plan = append(b.Plan, "Deadline: "+d)
 		}
 		for _, a := range src.PendingApprovals {
 			b.Plan = append(b.Plan, "Still awaiting approval: "+a)
@@ -176,8 +193,15 @@ func BuildBrief(src BriefSource) Brief {
 		}
 		for _, d := range r.Deadlines {
 			line += "\n   deadline: " + d
+			b.Deadlines = append(b.Deadlines, d)
 		}
 		b.Plan = append(b.Plan, line)
+	}
+	for _, r := range src.RepliesNeedingYou {
+		b.Plan = append(b.Plan, "Reply needing you: "+r)
+	}
+	for _, d := range src.Deadlines {
+		b.Plan = append(b.Plan, "Deadline: "+d)
 	}
 	for _, o := range src.NewOpportunities {
 		b.Plan = append(b.Plan, "New opportunity: "+o)

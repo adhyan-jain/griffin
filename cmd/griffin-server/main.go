@@ -479,7 +479,8 @@ func main() {
 	inboundRepo := repository.NewInboundEventRepository(repoDB)
 	inboxRepo := repository.NewInboxRepository(repoDB)
 	discoveryRepo := repository.NewDiscoveryRepository(repoDB)
-	triage := &service.InboundTriageService{Events: inboundRepo, Outreach: outreachRepo, Sender: dsaCoach.Sender}
+	s1Triage, _ := system1.NewTriage()
+	triage := &service.InboundTriageService{Events: inboundRepo, Outreach: outreachRepo, Sender: dsaCoach.Sender, Triage: s1Triage}
 	gmailSyncer := &service.GmailSyncer{InboxRepo: inboxRepo, Events: inboundRepo, Triage: triage, Tasks: taskRepo, Logger: logger}
 	jobDiscovery := &service.JobDiscoveryService{
 		DiscoveryRepo: discoveryRepo,

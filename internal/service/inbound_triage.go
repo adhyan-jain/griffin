@@ -12,6 +12,7 @@ import (
 	"github.com/griffin/core/internal/domain"
 	"github.com/griffin/core/internal/notify"
 	"github.com/griffin/core/internal/repository"
+	"github.com/griffin/core/internal/system1"
 )
 
 var (
@@ -25,6 +26,7 @@ type InboundTriageService struct {
 	Events   *repository.InboundEventRepository
 	Outreach *repository.OutreachRepository
 	Sender   notify.Sender
+	Triage   *system1.Triage
 	Now      func() time.Time
 }
 
@@ -37,7 +39,93 @@ func (s *InboundTriageService) now() time.Time {
 
 // Ingest evaluates, triages, and persists an inbound notification or event.
 func (s *InboundTriageService) Ingest(ctx context.Context, userID uuid.UUID, source, pkgName, title, text string, rawPayload json.RawMessage) (domain.InboundEvent, domain.TriageResult, error) {
+	if s.Triage == nil {
+		s.Triage, _ = system1.NewTriage()
+	}
+
 	result := s.Evaluate(title, text, pkgName)
+
+	var triageClass *string
+	var triageP *float64
+	var deadlineAt *time.Time
+	var links []string
+
+	if s.Triage != nil {
+		tr := s.Triage.Classify(title, text, s.now())
+		if tr.Class != "" {
+			triageClass = &tr.Class
+			triageP = &tr.P
+			deadlineAt = tr.Deadline
+			links = tr.Links
+
+			switch tr.Class {
+			case "POSITIVE_INTEREST":
+				result.Category = domain.CategoryOpportunity
+				result.Actionable = true
+				result.TriageAction = "reply_needed"
+				result.Summary = fmt.Sprintf("Positive interest: %s", title)
+			case "ASSESSMENT_LINK":
+				result.Category = domain.CategoryOpportunity
+				result.Actionable = true
+				result.TriageAction = "assessment_deadline"
+				result.Summary = fmt.Sprintf("Assessment link: %s", title)
+				if tr.Deadline != nil {
+					loc, err := time.LoadLocation("Asia/Kolkata")
+					if err != nil {
+						loc = time.FixedZone("IST", 5*3600+30*60)
+					}
+					result.Summary += " (Deadline: " + tr.Deadline.In(loc).Format("02 Jan 2006 15:04 IST") + ")"
+				}
+			case "REJECTION":
+				result.Category = domain.CategoryInformational
+				result.Actionable = false
+				result.TriageAction = "rejection"
+				result.Summary = fmt.Sprintf("Application update (rejection): %s", title)
+			case "OUT_OF_OFFICE":
+				result.Category = domain.CategoryInformational
+				result.Actionable = false
+				result.TriageAction = "ooo"
+				result.Summary = fmt.Sprintf("Out of office: %s", title)
+			case "SPAM":
+				result.Category = domain.CategoryInformational
+				result.Actionable = false
+				result.TriageAction = "spam"
+				result.Summary = fmt.Sprintf("Marketing / spam: %s", title)
+			}
+
+			if len(tr.Links) > 0 {
+				for _, l := range tr.Links {
+					found := false
+					for _, existing := range result.Assessments {
+						if existing == l {
+							found = true
+							break
+						}
+					}
+					if !found {
+						result.Assessments = append(result.Assessments, l)
+					}
+				}
+			}
+			if tr.Deadline != nil {
+				loc, err := time.LoadLocation("Asia/Kolkata")
+				if err != nil {
+					loc = time.FixedZone("IST", 5*3600+30*60)
+				}
+				dStr := tr.Deadline.In(loc).Format("02 Jan 2006 15:04 IST")
+				found := false
+				for _, existing := range result.Deadlines {
+					if existing == dStr {
+						found = true
+						break
+					}
+				}
+				if !found {
+					result.Deadlines = append(result.Deadlines, dStr)
+				}
+			}
+		}
+	}
 
 	// Check if this matches a candidate we reached out to
 	if s.Outreach != nil && (result.Category == domain.CategoryOpportunity || result.Category == domain.CategoryChatReply || result.Category == domain.CategoryOther) {
@@ -68,6 +156,10 @@ func (s *InboundTriageService) Ingest(ctx context.Context, userID uuid.UUID, sou
 		TriageAction: result.TriageAction,
 		Payload:      rawPayload,
 		CreatedAt:    s.now(),
+		TriageClass:  triageClass,
+		TriageP:      triageP,
+		DeadlineAt:   deadlineAt,
+		Links:        links,
 	}
 
 	if s.Events != nil {

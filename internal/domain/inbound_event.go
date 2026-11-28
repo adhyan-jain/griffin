@@ -31,6 +31,10 @@ type InboundEvent struct {
 	TriageAction string          `json:"triage_action"`
 	Payload      json.RawMessage `json:"payload"`
 	CreatedAt    time.Time       `json:"created_at"`
+	TriageClass  *string         `json:"triage_class,omitempty"`
+	TriageP      *float64        `json:"triage_p,omitempty"`
+	DeadlineAt   *time.Time      `json:"deadline_at,omitempty"`
+	Links        []string        `json:"links,omitempty"`
 }
 
 // TriageResult holds the outcome of evaluating an inbound notification or event against operational heuristics.

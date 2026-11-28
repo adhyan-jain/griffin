@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -122,6 +123,48 @@ func (r *ReportRepository) BriefSource(ctx context.Context, userID uuid.UUID, no
 
 // BriefSourcePhase gathers what the morning brief or evening debrief is built from.
 func (r *ReportRepository) BriefSourcePhase(ctx context.Context, userID uuid.UUID, now time.Time, phase domain.BriefPhase) (domain.BriefSource, error) {
+	src := domain.BriefSource{Now: now, Phase: phase}
+
+	inboundRows, err := r.pool.Query(ctx, `
+		SELECT title, text, triage_class, deadline_at, links
+		FROM inbound_events
+		WHERE user_id = $1
+		  AND (triage_class IN ('POSITIVE_INTEREST', 'ASSESSMENT_LINK') OR actionable = true)
+		  AND created_at >= $2
+		ORDER BY created_at DESC
+		LIMIT 20`, userID, now.Add(-7*24*time.Hour))
+	if err == nil {
+		defer inboundRows.Close()
+		loc, _ := time.LoadLocation("Asia/Kolkata")
+		if loc == nil {
+			loc = time.FixedZone("IST", 5*3600+30*60)
+		}
+		for inboundRows.Next() {
+			var title, text string
+			var triageClass *string
+			var deadlineAt *time.Time
+			var linksBytes []byte
+			if err := inboundRows.Scan(&title, &text, &triageClass, &deadlineAt, &linksBytes); err == nil {
+				snippet := domain.ClipRunes(strings.Join(strings.Fields(text), " "), 140)
+				src.RepliesNeedingYou = append(src.RepliesNeedingYou, fmt.Sprintf("%s: %s", title, snippet))
+				var links []string
+				if len(linksBytes) > 0 {
+					_ = json.Unmarshal(linksBytes, &links)
+				}
+				if deadlineAt != nil {
+					dStr := deadlineAt.In(loc).Format("02 Jan 2006 15:04 IST")
+					if len(links) > 0 {
+						src.Deadlines = append(src.Deadlines, fmt.Sprintf("%s (due %s) - %s", title, dStr, strings.Join(links, ", ")))
+					} else {
+						src.Deadlines = append(src.Deadlines, fmt.Sprintf("%s (due %s)", title, dStr))
+					}
+				} else if len(links) > 0 {
+					src.Deadlines = append(src.Deadlines, fmt.Sprintf("%s: %s", title, strings.Join(links, ", ")))
+				}
+			}
+		}
+	}
+
 	lines := func(query string, args []any, scan func(pgx.Rows) (string, error)) ([]string, error) {
 		rows, err := r.pool.Query(ctx, query, args...)
 		if err != nil {
@@ -140,7 +183,6 @@ func (r *ReportRepository) BriefSourcePhase(ctx context.Context, userID uuid.UUI
 	}
 
 	if phase == domain.BriefPhaseEvening {
-		src := domain.BriefSource{Now: now, Phase: domain.BriefPhaseEvening}
 		dayStart := now.Add(-16 * time.Hour)
 		var err error
 		if src.CompletedToday, err = lines(`SELECT title FROM tasks WHERE user_id = $1 AND status = 'COMPLETED' AND COALESCE(completed_at, updated_at) >= $2 AND COALESCE(input_payload->>'kind','') <> 'chat' ORDER BY completed_at DESC LIMIT 15`, []any{userID, dayStart},
@@ -166,8 +208,6 @@ func (r *ReportRepository) BriefSourcePhase(ctx context.Context, userID uuid.UUI
 		return src, nil
 	}
 
-	src := domain.BriefSource{Now: now, Phase: domain.BriefPhaseMorning}
-	var err error
 	if src.PendingApprovals, err = lines(`SELECT action_type, summary FROM approvals WHERE user_id = $1 AND status = 'PENDING' ORDER BY created_at LIMIT 20`, []any{userID},
 		func(rs pgx.Rows) (string, error) {
 			var kind, sum string
