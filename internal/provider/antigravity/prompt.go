@@ -363,3 +363,48 @@ func appendCareerContext(b *strings.Builder, task *domain.Task) {
 		}
 	}
 }
+
+const jjTurnPreamble = `You are JJ, Adhyan's chief of staff and executive assistant.
+You have access to Griffin's capabilities via the "griffin" MCP tools (e.g. list_tasks, start_job, daily_brief, scorecard, etc.).
+Use tools whenever helpful. Answer clearly in Markdown.
+Always ground your answers in actual tool results and memory facts.
+Do not run direct bash shell commands; perform operations using the griffin MCP tools.`
+
+// BuildJJTurnPrompt builds the prompt for a jj_turn task.
+func BuildJJTurnPrompt(task *domain.Task) string {
+	var p struct {
+		Kind           string `json:"kind"`
+		ConversationID string `json:"conversation_id"`
+		Message        string `json:"message"`
+		Context        string `json:"context"`
+	}
+	if len(task.InputPayload) > 0 {
+		_ = json.Unmarshal(task.InputPayload, &p)
+	}
+	var b strings.Builder
+	b.WriteString(jjTurnPreamble)
+	b.WriteString("\n\n")
+	if s := strings.TrimSpace(p.Context); s != "" {
+		b.WriteString("Context:\n")
+		b.WriteString(s)
+		b.WriteString("\n\n")
+	}
+	msg := p.Message
+	if msg == "" {
+		msg = task.Goal
+	}
+	b.WriteString("Owner's message:\n")
+	b.WriteString(msg)
+	return b.String()
+}
+
+// IsJJTurn reports whether a task is a conversational turn meant for the external brain.
+func IsJJTurn(task *domain.Task) bool {
+	if task == nil || len(task.InputPayload) == 0 {
+		return false
+	}
+	var p struct {
+		Kind string `json:"kind"`
+	}
+	return json.Unmarshal(task.InputPayload, &p) == nil && p.Kind == "jj_turn"
+}

@@ -322,53 +322,75 @@ func (e *AntigravityExecutor) Execute(ctx context.Context, task *domain.Task) (*
 	}
 
 	// 4. Construct argv arguments without shell interpolation
-	mode := domain.ToolModeFor(task)
-	if !e.cfg.ToolsEnabled {
-		mode = domain.ToolNone
-	}
-	prompt := buildPromptWith(preambleFor(mode), task, task.RetryCount+1, e.facts)
-	args := []string{
-		"-p", prompt,
-		"--output-format", "json",
-		"--disable-slash-commands",
-	}
-	// agy's own wait for a print run is 5 minutes, after which it returns nothing even when the work is going
-	// well. Let it run as long as this executor will, less a margin so the result still comes back in time.
-	if wait := e.cfg.ExecutionTimeout - 20*time.Second; wait > 5*time.Minute {
-		args = append(args, "--print-timeout", fmt.Sprintf("%ds", int(wait/time.Second)))
-	}
-	if e.cfg.ToolsEnabled && e.cfg.AllowBypass {
-		args = append(args, "--dangerously-skip-permissions")
-		if _, err := os.Stat("/home/adhyan/Desktop"); err == nil {
-			args = append(args, "--add-dir", "/home/adhyan/Desktop")
+	isJJ := IsJJTurn(task)
+	var prompt string
+	var args []string
+
+	execTimeout := e.cfg.ExecutionTimeout
+	if isJJ {
+		prompt = BuildJJTurnPrompt(task)
+		execTimeout = 95 * time.Second
+		jjModel := os.Getenv("JJ_AGY_MODEL")
+		if jjModel == "" {
+			jjModel = "gemini-3.8-flash-medium"
 		}
-		// Tailored resumes are written under Documents/Griffin, outside the Desktop folder.
-		if _, err := os.Stat("/home/adhyan/Documents/Griffin"); err == nil {
-			args = append(args, "--add-dir", "/home/adhyan/Documents/Griffin")
+		args = []string{
+			"-p", prompt,
+			"--output-format", "json",
+			"--disable-slash-commands",
+			"--model", jjModel,
+			"--print-timeout", "90s",
 		}
+	} else {
+		mode := domain.ToolModeFor(task)
+		if !e.cfg.ToolsEnabled {
+			mode = domain.ToolNone
+		}
+		prompt = buildPromptWith(preambleFor(mode), task, task.RetryCount+1, e.facts)
+		args = []string{
+			"-p", prompt,
+			"--output-format", "json",
+			"--disable-slash-commands",
+		}
+		// agy's own wait for a print run is 5 minutes, after which it returns nothing even when the work is going
+		// well. Let it run as long as this executor will, less a margin so the result still comes back in time.
+		if wait := e.cfg.ExecutionTimeout - 20*time.Second; wait > 5*time.Minute {
+			args = append(args, "--print-timeout", fmt.Sprintf("%ds", int(wait/time.Second)))
+		}
+		if e.cfg.ToolsEnabled && e.cfg.AllowBypass {
+			args = append(args, "--dangerously-skip-permissions")
+			if _, err := os.Stat("/home/adhyan/Desktop"); err == nil {
+				args = append(args, "--add-dir", "/home/adhyan/Desktop")
+			}
+			// Tailored resumes are written under Documents/Griffin, outside the Desktop folder.
+			if _, err := os.Stat("/home/adhyan/Documents/Griffin"); err == nil {
+				args = append(args, "--add-dir", "/home/adhyan/Documents/Griffin")
+			}
+		}
+		args = append(args, e.toolArgs(mode)...)
 	}
-	args = append(args, e.toolArgs(mode)...)
-	if e.cfg.Effort != "" {
+
+	if !isJJ && e.cfg.Effort != "" {
 		args = append(args, "--effort", e.cfg.Effort)
 	}
 
-	if conversationID != "" {
+	if !isJJ && conversationID != "" {
 		args = append(args, "--conversation", conversationID)
 	}
-	if model != "" {
+	if !isJJ && model != "" {
 		args = append(args, "--model", model)
 	}
-	if len(jsonSchema) > 0 {
+	if !isJJ && len(jsonSchema) > 0 {
 		args = append(args, "--json-schema", string(jsonSchema))
 	}
 
 	// 5. Setup subprocess with isolated process group
-	procCtx, cancelProc := context.WithTimeout(ctx, e.cfg.ExecutionTimeout)
+	procCtx, cancelProc := context.WithTimeout(ctx, execTimeout)
 	defer cancelProc()
 
 	cmd := exec.Command(e.cfg.BinaryPath, args...)
 	cmd.Dir = wsDir
-	cmd.Env = os.Environ()
+	cmd.Env = append(os.Environ(), "GRIFFIN_TASK_ID="+task.ID.String())
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 
 	var stdoutBuf, stderrBuf bytes.Buffer

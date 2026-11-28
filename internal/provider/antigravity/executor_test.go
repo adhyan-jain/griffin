@@ -440,3 +440,69 @@ func TestExecutor_EffortFlag(t *testing.T) {
 	_, err := NewAntigravityExecutor(ExecutorConfig{BinaryPath: createMockScript(t, "exit 0\n"), WorkspaceRoot: t.TempDir(), Effort: "turbo"})
 	require.Error(t, err)
 }
+
+func TestAntigravityExecutor_JJTurn(t *testing.T) {
+	dumpFile := filepath.Join(t.TempDir(), "env_argv.json")
+	script := createMockScript(t, fmt.Sprintf(`
+python3 -c '
+import os, sys, json
+data = {
+    "args": sys.argv[1:],
+    "task_id_env": os.environ.get("GRIFFIN_TASK_ID", "")
+}
+with open(%q, "w") as f:
+    json.dump(data, f)
+print(json.dumps({
+    "conversation_id": "c1",
+    "status": "SUCCESS",
+    "response": "JJ assistant turn response",
+    "usage": {"total_tokens": 42}
+}))
+' "$@"
+exit 0
+`, dumpFile))
+
+	wsRoot := t.TempDir()
+	exec, err := NewAntigravityExecutor(ExecutorConfig{
+		BinaryPath:       script,
+		WorkspaceRoot:    wsRoot,
+		ExecutionTimeout: 5 * time.Second,
+		AllowBypass:      true, // Even with AllowBypass=true, JJ turns must not get --dangerously-skip-permissions
+		ToolsEnabled:     true,
+	})
+	require.NoError(t, err)
+
+	taskID := uuid.New()
+	task := &domain.Task{
+		ID:            taskID,
+		Title:         "JJ TURN - How are my tasks?",
+		ManagerDomain: "JJ",
+		Goal:          "How are my tasks?",
+		InputPayload:  json.RawMessage(`{"kind":"jj_turn","conversation_id":"` + uuid.NewString() + `","message":"How are my tasks?"}`),
+	}
+
+	res, err := exec.Execute(context.Background(), task)
+	require.NoError(t, err)
+	require.NotNil(t, res)
+	assert.Equal(t, "SUCCESS", res.Status)
+	assert.Equal(t, "JJ assistant turn response", res.TextOutput)
+
+	dumpBytes, err := os.ReadFile(dumpFile)
+	require.NoError(t, err)
+	var dump struct {
+		Args      []string `json:"args"`
+		TaskIDEnv string   `json:"task_id_env"`
+	}
+	require.NoError(t, json.Unmarshal(dumpBytes, &dump))
+
+	assert.Equal(t, taskID.String(), dump.TaskIDEnv, "GRIFFIN_TASK_ID env var must match task.ID")
+
+	argsStr := fmt.Sprintf("%v", dump.Args)
+	assert.Contains(t, dump.Args, "--output-format")
+	assert.Contains(t, dump.Args, "--disable-slash-commands")
+	assert.Contains(t, dump.Args, "--model")
+	assert.Contains(t, dump.Args, "gemini-3.8-flash-medium")
+	assert.Contains(t, dump.Args, "--print-timeout")
+	assert.Contains(t, dump.Args, "90s")
+	assert.NotContains(t, argsStr, "--dangerously-skip-permissions", "JJ turn must never skip permissions")
+}

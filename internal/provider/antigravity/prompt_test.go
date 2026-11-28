@@ -310,3 +310,31 @@ func TestBuildPrompt_SteeringNotes(t *testing.T) {
 	assert.Contains(t, got, "Include concrete timeout formulas.")
 	assert.Contains(t, got, "You must follow these directives strictly.")
 }
+
+func TestBuildJJTurnPrompt(t *testing.T) {
+	payload, _ := json.Marshal(map[string]any{
+		"kind":            "jj_turn",
+		"conversation_id": uuid.NewString(),
+		"message":         "What is the status of my tasks?",
+		"context":         "System prompt facts: owner is Adhyan.",
+		"requires":        []string{domain.HostCapJJBrain},
+	})
+	task := &domain.Task{
+		ID:           uuid.New(),
+		Goal:         "What is the status of my tasks?",
+		InputPayload: payload,
+	}
+
+	assert.True(t, IsJJTurn(task))
+	prompt := BuildJJTurnPrompt(task)
+
+	assert.Contains(t, prompt, "chief of staff and executive assistant")
+	assert.Contains(t, prompt, `griffin" MCP tools`)
+	assert.Contains(t, prompt, "Do not run direct bash shell commands")
+	assert.Contains(t, prompt, "Context:\nSystem prompt facts: owner is Adhyan.")
+	assert.Contains(t, prompt, "Owner's message:\nWhat is the status of my tasks?")
+
+	nonJJTask := &domain.Task{Goal: "Normal goal", InputPayload: json.RawMessage(`{"kind":"chat"}`)}
+	assert.False(t, IsJJTurn(nonJJTask))
+	assert.False(t, IsJJTurn(nil))
+}
