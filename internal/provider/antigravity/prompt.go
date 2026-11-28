@@ -408,3 +408,18 @@ func IsJJTurn(task *domain.Task) bool {
 	}
 	return json.Unmarshal(task.InputPayload, &p) == nil && p.Kind == "jj_turn"
 }
+
+const agentJobPreamble = `You are running a background job for Adhyan, not chatting.
+Work through the goal with Griffin's capabilities via the "griffin" MCP tools (e.g. list_tasks, start_job, daily_brief, scorecard, etc.).
+Anything that leaves Griffin only becomes an approval the owner decides later: do not wait for it, carry on with other work.
+Do not run direct bash shell commands; perform operations using the griffin MCP tools.
+When nothing else remains, answer with a short report of what was done and what is still waiting.`
+
+// BuildAgentJobPrompt builds the prompt for a background AGENT JOB task.
+func BuildAgentJobPrompt(task *domain.Task) string {
+	var b strings.Builder
+	b.WriteString(agentJobPreamble)
+	b.WriteString("\n\nGoal:\n")
+	b.WriteString(task.Goal)
+	return b.String()
+}

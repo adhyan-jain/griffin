@@ -295,6 +295,11 @@ func notAgentJobSQL(alias string) string {
 	return `left(` + alias + `title, ` + strconv.Itoa(len(domain.AgentJobTitlePrefix)) + `) <> '` + domain.AgentJobTitlePrefix + `'`
 }
 
+// agentJobBrainSQL is true for an agent job that requires jj_brain so it can run on the brain.
+func agentJobBrainSQL(alias string) string {
+	return `(` + alias + `input_payload->'requires' ? '` + domain.HostCapJJBrain + `')`
+}
+
 // hostCanDoSQL is true when every declared capability is in the $capsParam text[] and, for a task that
 // declares none, the agent capability is present.
 func hostCanDoSQL(alias, capsParam string) string {
@@ -320,8 +325,8 @@ func (r *PostgresTaskRepository) ClaimNextTask(ctx context.Context, workerID str
 			FROM tasks
 			WHERE status IN ('QUEUED', 'RETRYING')
 			  AND (scheduled_for IS NULL OR scheduled_for <= $3)
-			  AND (NOT (` + needsHandsSQL("") + `) OR input_payload->>'kind' = 'jj_turn')
-			  AND ` + notAgentJobSQL("") + `
+			  AND (NOT (` + needsHandsSQL("") + `) OR input_payload->>'kind' = 'jj_turn' OR ` + agentJobBrainSQL("") + `)
+			  AND (` + notAgentJobSQL("") + ` OR ` + agentJobBrainSQL("") + `)
 			ORDER BY priority ASC, created_at ASC
 			LIMIT 1
 			FOR UPDATE SKIP LOCKED
@@ -885,8 +890,8 @@ func (r *PostgresTaskRepository) CountRunnableTasks(ctx context.Context) (int64,
 		       WHERE td.task_id = t.id AND parent.status != 'COMPLETED'
 		   ))
 		   OR (t.status = 'RETRYING' AND (t.scheduled_for IS NULL OR t.scheduled_for <= NOW()))
-		) AND (NOT (` + needsHandsSQL("t.") + `) OR t.input_payload->>'kind' = 'jj_turn')
-		  AND ` + notAgentJobSQL("t.") + `
+		) AND (NOT (` + needsHandsSQL("t.") + `) OR t.input_payload->>'kind' = 'jj_turn' OR ` + agentJobBrainSQL("t.") + `)
+		  AND (` + notAgentJobSQL("t.") + ` OR ` + agentJobBrainSQL("t.") + `)
 		  AND COALESCE(t.leased_by, '') NOT LIKE 'host:%'
 	`
 	var count int64
@@ -994,7 +999,7 @@ func (r *PostgresTaskRepository) ClaimNextTaskForHost(ctx context.Context, userI
 			  AND (scheduled_for IS NULL OR scheduled_for <= $3)
 			  AND (input_payload->>'host_not_before' IS NULL OR input_payload->>'host_not_before' = '' OR (input_payload->>'host_not_before')::timestamptz <= $3)
 			  AND ` + hostCanDoSQL("", "$5") + `
-			  AND ` + notAgentJobSQL("") + `
+			  AND (` + notAgentJobSQL("") + ` OR ` + agentJobBrainSQL("") + `)
 			ORDER BY priority ASC, created_at ASC
 			LIMIT 1
 			FOR UPDATE SKIP LOCKED
@@ -1165,8 +1170,8 @@ func (r *PostgresTaskRepository) LeaseNextCodeTask(ctx context.Context, workerID
 			WHERE status IN ('QUEUED', 'RETRYING')
 			  AND leased_by IS NULL
 			  AND (scheduled_for IS NULL OR scheduled_for <= $3)
-			  AND (NOT (`+needsHandsSQL("")+`) OR input_payload->>'kind' = 'jj_turn')
-			  AND `+notAgentJobSQL("")+`
+			  AND (NOT (`+needsHandsSQL("")+`) OR input_payload->>'kind' = 'jj_turn' OR `+agentJobBrainSQL("")+`)
+			  AND (`+notAgentJobSQL("")+` OR `+agentJobBrainSQL("")+`)
 			  AND NOT (id::text = ANY($4::text[]))
 			ORDER BY priority ASC, created_at ASC
 			LIMIT 1

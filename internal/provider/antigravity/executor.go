@@ -323,6 +323,7 @@ func (e *AntigravityExecutor) Execute(ctx context.Context, task *domain.Task) (*
 
 	// 4. Construct argv arguments without shell interpolation
 	isJJ := IsJJTurn(task)
+	isJob := domain.IsAgentJob(task.Title)
 	var prompt string
 	var args []string
 
@@ -340,6 +341,28 @@ func (e *AntigravityExecutor) Execute(ctx context.Context, task *domain.Task) (*
 			"--disable-slash-commands",
 			"--model", jjModel,
 			"--print-timeout", "90s",
+		}
+	} else if isJob {
+		prompt = BuildAgentJobPrompt(task)
+		jobBudget := 15 * time.Minute
+		if envBudget := os.Getenv("JJ_AGY_JOB_BUDGET"); envBudget != "" {
+			if d, err := time.ParseDuration(envBudget); err == nil && d > 0 {
+				jobBudget = d
+			}
+		} else if e.cfg.ExecutionTimeout > jobBudget {
+			jobBudget = e.cfg.ExecutionTimeout
+		}
+		execTimeout = jobBudget + 30*time.Second
+		jobModel := os.Getenv("JJ_AGY_JOB_MODEL")
+		if jobModel == "" {
+			jobModel = "gemini-3.8-flash-high"
+		}
+		args = []string{
+			"-p", prompt,
+			"--output-format", "json",
+			"--disable-slash-commands",
+			"--model", jobModel,
+			"--print-timeout", fmt.Sprintf("%ds", int(jobBudget.Seconds())),
 		}
 	} else {
 		mode := domain.ToolModeFor(task)
@@ -370,17 +393,17 @@ func (e *AntigravityExecutor) Execute(ctx context.Context, task *domain.Task) (*
 		args = append(args, e.toolArgs(mode)...)
 	}
 
-	if !isJJ && e.cfg.Effort != "" {
+	if !isJJ && !isJob && e.cfg.Effort != "" {
 		args = append(args, "--effort", e.cfg.Effort)
 	}
 
-	if !isJJ && conversationID != "" {
+	if !isJJ && !isJob && conversationID != "" {
 		args = append(args, "--conversation", conversationID)
 	}
-	if !isJJ && model != "" {
+	if !isJJ && !isJob && model != "" {
 		args = append(args, "--model", model)
 	}
-	if !isJJ && len(jsonSchema) > 0 {
+	if !isJJ && !isJob && len(jsonSchema) > 0 {
 		args = append(args, "--json-schema", string(jsonSchema))
 	}
 

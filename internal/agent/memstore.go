@@ -50,6 +50,11 @@ func (m *MemStore) SaveConversation(_ context.Context, c *Conversation) error {
 func (m *MemStore) AppendTurn(_ context.Context, t *Turn) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	for _, existing := range m.turns {
+		if existing.ID != uuid.Nil && existing.ID == t.ID {
+			return nil
+		}
+	}
 	m.seq++
 	cp := *t
 	cp.Seq = m.seq

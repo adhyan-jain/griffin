@@ -11,8 +11,9 @@ func IsAgentJob(title string) bool { return strings.HasPrefix(title, AgentJobTit
 
 // AgentJobPayload is the input_payload of an agent job task.
 type AgentJobPayload struct {
-	Kind               string `json:"kind"` // always "agent_job"
-	Goal               string `json:"goal"`
-	ConversationID     string `json:"conversation_id"`     // the job's own conversation in the agent store
-	OriginConversation string `json:"origin_conversation"` // the chat that started it; the result is posted there
+	Kind               string   `json:"kind"` // always "agent_job"
+	Goal               string   `json:"goal"`
+	ConversationID     string   `json:"conversation_id"`     // the job's own conversation in the agent store
+	OriginConversation string   `json:"origin_conversation"` // the chat that started it; the result is posted there
+	Requires           []string `json:"requires,omitempty"`
 }

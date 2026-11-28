@@ -202,3 +202,125 @@ func TestTaskEngine_JJTurnCompletionGroundingAndFallback(t *testing.T) {
 	assert.Equal(t, "assistant", recent[1].Role)
 	assert.Equal(t, output.Response, recent[1].Text)
 }
+
+func TestTaskRepo_AgentJobOnBrain(t *testing.T) {
+	env := SetupTestEnv(t)
+	ctx := context.Background()
+	user := CreateTestUser(t, env.DB, "job_brain_user@example.com")
+
+	store := agent.NewPGStore(env.DB.Pool)
+	originConv := uuid.New()
+	require.NoError(t, store.SaveConversation(ctx, &agent.Conversation{ID: originConv, UserID: user}))
+
+	ag := &agent.Agent{Store: store}
+	env.Engine.OnAgentJobComplete(ag.CompleteAgentJob)
+	env.Engine.OnAgentJobFail(ag.FailAgentJob)
+
+	baseCount, err := env.TaskRepo.CountRunnableTasks(ctx)
+	require.NoError(t, err)
+
+	// 1. Job without jj_brain
+	pNoBrain, _ := json.Marshal(domain.AgentJobPayload{
+		Kind:               "agent_job",
+		Goal:               "job no brain",
+		ConversationID:     uuid.NewString(),
+		OriginConversation: originConv.String(),
+	})
+	taskNoBrain := &domain.Task{
+		UserID:        user,
+		ManagerDomain: "JJ",
+		Title:         domain.AgentJobTitlePrefix + "no brain",
+		Goal:          "job no brain",
+		InputPayload:  pNoBrain,
+		Priority:      domain.TaskPriorityNormalP2,
+		Status:        domain.TaskStatusQueued,
+		MaxRetries:    1,
+	}
+	createdNoBrain, err := env.TaskRepo.CreateTask(ctx, taskNoBrain)
+	require.NoError(t, err)
+
+	// Runnable tasks count should not increase for agent job without brain
+	cnt, err := env.TaskRepo.CountRunnableTasks(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, baseCount, cnt, "agent job without brain must not count as runnable task for EC2")
+
+	// Host cannot claim it even with jj_brain
+	hClaim, err := env.TaskRepo.ClaimNextTaskForHost(ctx, user, "host:test", []string{domain.HostCapJJBrain}, time.Minute)
+	require.NoError(t, err)
+	assert.Nil(t, hClaim, "host cannot claim agent job without jj_brain")
+
+	// 2. Job with jj_brain
+	pWithBrain, _ := json.Marshal(domain.AgentJobPayload{
+		Kind:               "agent_job",
+		Goal:               "job with brain",
+		ConversationID:     uuid.NewString(),
+		OriginConversation: originConv.String(),
+		Requires:           []string{domain.HostCapJJBrain},
+	})
+	taskWithBrain := &domain.Task{
+		UserID:        user,
+		ManagerDomain: "JJ",
+		Title:         domain.AgentJobTitlePrefix + "with brain",
+		Goal:          "job with brain",
+		InputPayload:  pWithBrain,
+		Priority:      domain.TaskPriorityNormalP2,
+		Status:        domain.TaskStatusQueued,
+		MaxRetries:    1,
+	}
+	createdWithBrain, err := env.TaskRepo.CreateTask(ctx, taskWithBrain)
+	require.NoError(t, err)
+
+	// Runnable count must increase by 1
+	cnt, err = env.TaskRepo.CountRunnableTasks(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, baseCount+1, cnt, "agent job with jj_brain must count as runnable task for EC2")
+
+	// Host without jj_brain cannot claim it
+	hClaimNoBrain, err := env.TaskRepo.ClaimNextTaskForHost(ctx, user, "host:plain", []string{"agent"}, time.Minute)
+	require.NoError(t, err)
+	assert.Nil(t, hClaimNoBrain, "host without jj_brain cannot claim job requiring jj_brain")
+
+	// Host with jj_brain DOES claim it
+	hClaimBrain, err := env.TaskRepo.ClaimNextTaskForHost(ctx, user, "host:brain", []string{domain.HostCapJJBrain}, time.Minute)
+	require.NoError(t, err)
+	require.NotNil(t, hClaimBrain, "host with jj_brain can claim job requiring jj_brain")
+	assert.Equal(t, createdWithBrain.ID, hClaimBrain.ID)
+
+	// 3. Complete the task and verify post to origin conversation
+	err = env.Engine.CompleteTask(ctx, createdWithBrain.ID, "host:brain", json.RawMessage(`{"response":"Found 25 funds."}`))
+	require.NoError(t, err)
+
+	recent, err := store.RecentTurns(ctx, user, originConv, 5)
+	require.NoError(t, err)
+	require.Len(t, recent, 1)
+	assert.Equal(t, "assistant", recent[0].Role)
+	assert.Equal(t, "Job done: Found 25 funds.", recent[0].Text)
+
+	// 4. Job that fails permanently
+	taskFail := &domain.Task{
+		UserID:        user,
+		ManagerDomain: "JJ",
+		Title:         domain.AgentJobTitlePrefix + "fail job",
+		Goal:          "fail job",
+		InputPayload:  pWithBrain,
+		Priority:      domain.TaskPriorityNormalP2,
+		Status:        domain.TaskStatusQueued,
+		MaxRetries:    1,
+	}
+	createdFail, err := env.TaskRepo.CreateTask(ctx, taskFail)
+	require.NoError(t, err)
+
+	claimedFail, err := env.TaskRepo.ClaimNextTaskForHost(ctx, user, "host:brain", []string{domain.HostCapJJBrain}, time.Minute)
+	require.NoError(t, err)
+	require.NotNil(t, claimedFail)
+
+	err = env.Engine.FailTask(ctx, createdFail.ID, "host:brain", "budget exceeded", false)
+	require.NoError(t, err)
+
+	recent, err = store.RecentTurns(ctx, user, originConv, 5)
+	require.NoError(t, err)
+	require.Len(t, recent, 2)
+	assert.Equal(t, "Job failed: budget exceeded", recent[1].Text)
+
+	_ = createdNoBrain
+}

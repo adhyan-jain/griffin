@@ -144,6 +144,8 @@ func NewServer(deps ServerDependencies) *Server {
 	if deps.Agent != nil && deps.Engine != nil {
 		deps.Engine.OnJJTurnComplete(deps.Agent.CompleteJJTurn)
 		deps.Engine.OnJJTurnFail(deps.Agent.FailJJTurn)
+		deps.Engine.OnAgentJobComplete(deps.Agent.CompleteAgentJob)
+		deps.Engine.OnAgentJobFail(deps.Agent.FailAgentJob)
 	}
 
 	mux := http.NewServeMux()

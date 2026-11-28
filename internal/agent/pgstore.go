@@ -66,7 +66,8 @@ func (s *PGStore) AppendTurn(ctx context.Context, t *Turn) error {
 		actions = []byte("[]")
 	}
 	if _, err := s.pool.Exec(ctx, `
-		INSERT INTO agent_turns (id, conversation_id, user_id, role, text, tool_calls, actions) VALUES ($1,$2,$3,$4,$5,$6,$7)`,
+		INSERT INTO agent_turns (id, conversation_id, user_id, role, text, tool_calls, actions) VALUES ($1,$2,$3,$4,$5,$6,$7)
+		ON CONFLICT (id) DO NOTHING`,
 		t.ID, t.ConversationID, t.UserID, t.Role, t.Text, string(calls), string(actions)); err != nil {
 		return fmt.Errorf("store turn: %w", err)
 	}

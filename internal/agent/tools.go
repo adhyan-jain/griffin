@@ -68,6 +68,8 @@ type Deps struct {
 	Jobs bool
 	// PhoneLive reports whether one of the owner's phones is online and can take phone jobs. Nil leaves the phone tool out.
 	PhoneLive func(ctx context.Context, userID uuid.UUID) bool
+	// BrainLive reports whether a brain host (e.g. laptop with jj_brain) is live.
+	BrainLive func(ctx context.Context, userID uuid.UUID) bool
 	// More holds the second batch's services (tools_more.go).
 	More MoreDeps
 }
@@ -945,7 +947,11 @@ func startJob(d Deps) *Tool {
 			if err := d.Store.SaveConversation(ctx, &Conversation{ID: jobConv, UserID: c.UserID}); err != nil {
 				return Output{}, err
 			}
-			payload, _ := json.Marshal(domain.AgentJobPayload{Kind: "agent_job", Goal: goal, ConversationID: jobConv.String(), OriginConversation: c.conv.ID.String()})
+			jobPayload := domain.AgentJobPayload{Kind: "agent_job", Goal: goal, ConversationID: jobConv.String(), OriginConversation: c.conv.ID.String()}
+			if d.BrainLive != nil && d.BrainLive(ctx, c.UserID) {
+				jobPayload.Requires = []string{domain.HostCapJJBrain}
+			}
+			payload, _ := json.Marshal(jobPayload)
 			t, err := d.Tasks.CreateTask(ctx, &domain.Task{UserID: c.UserID, ManagerDomain: "JJ", Title: domain.AgentJobTitlePrefix + truncate(goal, 80),
 				Goal: goal, Priority: domain.TaskPriorityNormalP2, InputPayload: payload}, nil)
 			if err != nil {

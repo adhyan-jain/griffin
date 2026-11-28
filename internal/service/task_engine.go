@@ -48,6 +48,10 @@ type TaskEngine struct {
 	onJJTurnComplete func(ctx context.Context, task *domain.Task, output json.RawMessage) (json.RawMessage, error)
 	// onJJTurnFail handles a failed JJ turn with fallback (Gemini fallback, quota exhaustion note).
 	onJJTurnFail func(ctx context.Context, task *domain.Task, reason string) (json.RawMessage, error)
+	// onAgentJobComplete posts the finished job report to the origin chat.
+	onAgentJobComplete func(ctx context.Context, task *domain.Task, output json.RawMessage) error
+	// onAgentJobFail posts the failed job notice to the origin chat.
+	onAgentJobFail func(ctx context.Context, task *domain.Task, reason string) error
 }
 
 // OnPackageDecided sets what happens when the owner decides on an application package.
@@ -93,6 +97,16 @@ func (e *TaskEngine) OnJJTurnComplete(f func(ctx context.Context, task *domain.T
 // OnJJTurnFail sets what happens when a JJ turn task fails.
 func (e *TaskEngine) OnJJTurnFail(f func(ctx context.Context, task *domain.Task, reason string) (json.RawMessage, error)) {
 	e.onJJTurnFail = f
+}
+
+// OnAgentJobComplete sets what happens when an agent job task completes.
+func (e *TaskEngine) OnAgentJobComplete(f func(ctx context.Context, task *domain.Task, output json.RawMessage) error) {
+	e.onAgentJobComplete = f
+}
+
+// OnAgentJobFail sets what happens when an agent job task fails.
+func (e *TaskEngine) OnAgentJobFail(f func(ctx context.Context, task *domain.Task, reason string) error) {
+	e.onAgentJobFail = f
 }
 
 // FinishNotifier is told when a top-level task finishes, so the owner can be told. It must be quick and must
@@ -266,6 +280,11 @@ func (e *TaskEngine) CompleteTask(ctx context.Context, taskID uuid.UUID, workerI
 			}
 		}
 	}
+	if e.onAgentJobComplete != nil {
+		if t, gerr := e.taskRepo.GetTaskByID(ctx, taskID); gerr == nil && t != nil && domain.IsAgentJob(t.Title) {
+			_ = e.onAgentJobComplete(ctx, t, output)
+		}
+	}
 	e.createProposals(ctx, taskID, output) // before the proposing task completes, so each proposal can depend on it
 	err := e.taskRepo.CompleteTask(ctx, taskID, workerID, output)
 	if err != nil {
@@ -389,6 +408,9 @@ func (e *TaskEngine) FailTask(ctx context.Context, taskID uuid.UUID, workerID st
 	})
 
 	if permanent {
+		if e.onAgentJobFail != nil && domain.IsAgentJob(task.Title) {
+			_ = e.onAgentJobFail(ctx, task, reason)
+		}
 		e.notifyFinished(ctx, taskID)
 	}
 	return nil

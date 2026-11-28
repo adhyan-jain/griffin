@@ -42,6 +42,10 @@ func buildChatAgent(cfg *config.Config, repoDB database.Querier, engine *service
 		hosts, err := hostRepo.ListHosts(ctx, user)
 		return err == nil && domain.AnyHostCovers(hosts, []string{domain.HostCapPhoneApps}, time.Now())
 	}
+	deps.BrainLive = func(ctx context.Context, user uuid.UUID) bool {
+		hosts, err := hostRepo.ListHosts(ctx, user)
+		return err == nil && domain.AnyHostCovers(hosts, []string{domain.HostCapJJBrain}, time.Now().UTC())
+	}
 	if listings != nil {
 		deps.Listings = listings
 	}

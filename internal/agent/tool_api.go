@@ -274,3 +274,53 @@ func (a *Agent) FailJJTurn(ctx context.Context, task *domain.Task, reason string
 	})
 	return out, nil
 }
+
+// CompleteAgentJob posts the finished job report to the origin chat.
+func (a *Agent) CompleteAgentJob(ctx context.Context, task *domain.Task, output json.RawMessage) error {
+	var p domain.AgentJobPayload
+	if err := json.Unmarshal(task.InputPayload, &p); err != nil || p.OriginConversation == "" {
+		return nil
+	}
+	origin, err := uuid.Parse(p.OriginConversation)
+	if err != nil {
+		return nil
+	}
+	var out struct {
+		Response string `json:"response"`
+	}
+	text := "Job done."
+	if json.Unmarshal(output, &out) == nil && strings.TrimSpace(out.Response) != "" {
+		text = "Job done: " + strings.TrimSpace(out.Response)
+	} else if len(output) > 0 && string(output) != "{}" {
+		text = "Job done: " + string(output)
+	}
+	id := uuid.NewSHA1(uuid.NameSpaceOID, []byte("agent-job-result:"+task.ID.String()))
+	return a.Store.AppendTurn(context.WithoutCancel(ctx), &Turn{
+		ID:             id,
+		ConversationID: origin,
+		UserID:         task.UserID,
+		Role:           "assistant",
+		Text:           text,
+	})
+}
+
+// FailAgentJob posts the failed job notice to the origin chat.
+func (a *Agent) FailAgentJob(ctx context.Context, task *domain.Task, reason string) error {
+	var p domain.AgentJobPayload
+	if err := json.Unmarshal(task.InputPayload, &p); err != nil || p.OriginConversation == "" {
+		return nil
+	}
+	origin, err := uuid.Parse(p.OriginConversation)
+	if err != nil {
+		return nil
+	}
+	text := "Job failed: " + reason
+	id := uuid.NewSHA1(uuid.NameSpaceOID, []byte("agent-job-result:"+task.ID.String()))
+	return a.Store.AppendTurn(context.WithoutCancel(ctx), &Turn{
+		ID:             id,
+		ConversationID: origin,
+		UserID:         task.UserID,
+		Role:           "assistant",
+		Text:           text,
+	})
+}

@@ -42,6 +42,12 @@ func (f *fakeAgent) FailJJTurn(_ context.Context, _ *domain.Task, _ string) (jso
 	}
 	return json.RawMessage(`{"response":"Fallback answer","actions":[]}`), nil
 }
+func (f *fakeAgent) CompleteAgentJob(_ context.Context, _ *domain.Task, _ json.RawMessage) error {
+	return nil
+}
+func (f *fakeAgent) FailAgentJob(_ context.Context, _ *domain.Task, _ string) error {
+	return nil
+}
 
 func TestJJChat_AgentAnswersInlineAsOwnerChat(t *testing.T) {
 	h, store, _ := newChat(nil, false)

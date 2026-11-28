@@ -243,3 +243,33 @@ func TestStartJobCreatesTaskAndConversation(t *testing.T) {
 		t.Fatalf("err=%v created=%d", err, len(e.tasks.created))
 	}
 }
+
+func TestStartJob_BrainLiveSetsRequires(t *testing.T) {
+	e := newEnv(t, call("start_job", map[string]any{"goal": "deep research"}), say("Started job on brain."))
+	tools := NewTools(Deps{
+		Tasks: e.tasks,
+		Store: e.store,
+		Jobs:  true,
+		BrainLive: func(ctx context.Context, u uuid.UUID) bool {
+			return true
+		},
+	})
+	reg, err := NewRegistry(tools...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.agent.Registry = reg
+	res, err := e.run("deep research")
+	if err != nil || res.Handoff != nil {
+		t.Fatalf("res=%+v err=%v", res, err)
+	}
+	if len(e.tasks.created) != 1 {
+		t.Fatalf("created = %d", len(e.tasks.created))
+	}
+	task := e.tasks.created[0]
+	var p domain.AgentJobPayload
+	_ = json.Unmarshal(task.InputPayload, &p)
+	if len(p.Requires) != 1 || p.Requires[0] != domain.HostCapJJBrain {
+		t.Fatalf("expected requires [jj_brain], got: %v", p.Requires)
+	}
+}

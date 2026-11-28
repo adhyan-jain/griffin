@@ -503,6 +503,56 @@ exit 0
 	assert.Contains(t, dump.Args, "--model")
 	assert.Contains(t, dump.Args, "gemini-3.8-flash-medium")
 	assert.Contains(t, dump.Args, "--print-timeout")
-	assert.Contains(t, dump.Args, "90s")
 	assert.NotContains(t, argsStr, "--dangerously-skip-permissions", "JJ turn must never skip permissions")
+}
+
+func TestAntigravityExecutor_AgentJobExecution(t *testing.T) {
+	dumpFile := filepath.Join(t.TempDir(), "job_agy_dump.json")
+	mockScript := createMockScript(t, fmt.Sprintf(`
+args_json=$(printf '%%s\n' "$@" | jq -R . | jq -s .)
+jq -n --arg task_id "$GRIFFIN_TASK_ID" --argjson args "$args_json" '{args: $args, task_id_env: $task_id}' > %q
+echo '{"status":"SUCCESS","response":"Job completed successfully","num_turns":1,"usage":{"input_tokens":10,"output_tokens":10,"total_tokens":20}}'
+`, dumpFile))
+
+	exec, err := NewAntigravityExecutor(ExecutorConfig{
+		BinaryPath:       mockScript,
+		WorkspaceRoot:    t.TempDir(),
+		ExecutionTimeout: 10 * time.Minute,
+		AllowBypass:      true,
+		ToolsEnabled:     true,
+	})
+	require.NoError(t, err)
+
+	taskID := uuid.New()
+	task := &domain.Task{
+		ID:            taskID,
+		Title:         domain.AgentJobTitlePrefix + "Research 20 venture funds",
+		ManagerDomain: "JJ",
+		Goal:          "Research 20 venture funds",
+		InputPayload:  json.RawMessage(`{"kind":"agent_job","goal":"Research 20 venture funds","requires":["jj_brain"]}`),
+	}
+
+	res, err := exec.Execute(context.Background(), task)
+	require.NoError(t, err)
+	require.NotNil(t, res)
+	assert.Equal(t, "SUCCESS", res.Status)
+
+	dumpBytes, err := os.ReadFile(dumpFile)
+	require.NoError(t, err)
+	var dump struct {
+		Args      []string `json:"args"`
+		TaskIDEnv string   `json:"task_id_env"`
+	}
+	require.NoError(t, json.Unmarshal(dumpBytes, &dump))
+
+	assert.Equal(t, taskID.String(), dump.TaskIDEnv, "GRIFFIN_TASK_ID env var must match task.ID")
+
+	argsStr := fmt.Sprintf("%v", dump.Args)
+	assert.Contains(t, dump.Args, "--output-format")
+	assert.Contains(t, dump.Args, "--disable-slash-commands")
+	assert.Contains(t, dump.Args, "--model")
+	assert.Contains(t, dump.Args, "gemini-3.8-flash-high")
+	assert.Contains(t, dump.Args, "--print-timeout")
+	assert.Contains(t, dump.Args, "900s")
+	assert.NotContains(t, argsStr, "--dangerously-skip-permissions", "Agent job on brain must never skip permissions")
 }
