@@ -6,9 +6,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/griffin/core/internal/agent"
 	"github.com/griffin/core/internal/domain"
 )
 
@@ -107,4 +109,96 @@ func TestTaskRepo_JJBrainClaimsAndFilters(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, domain.TaskStatusQueued, got.Status)
 	assert.Nil(t, got.LeasedBy)
+}
+
+func TestTaskEngine_JJTurnCompletionGroundingAndFallback(t *testing.T) {
+	env := SetupTestEnv(t)
+	ctx := context.Background()
+	user := CreateTestUser(t, env.DB, "turn_user@example.com")
+	convID := uuid.New()
+
+	// Setup agent with PGStore and a dummy list_tasks tool
+	store := agent.NewPGStore(env.DB.Pool)
+	dummyListTool := &agent.Tool{
+		Name:        "list_tasks",
+		Description: "list tasks",
+		Effect:      agent.EffectRead,
+		Run: func(ctx context.Context, c *agent.Call, args json.RawMessage) (agent.Output, error) {
+			return agent.Output{Text: "Found 0 tasks."}, nil
+		},
+	}
+	reg, err := agent.NewRegistry(dummyListTool)
+	require.NoError(t, err)
+	ag := &agent.Agent{
+		Store:    store,
+		Registry: reg,
+	}
+
+	// Wire hooks on engine
+	env.Engine.OnJJTurnComplete(ag.CompleteJJTurn)
+	env.Engine.OnJJTurnFail(ag.FailJJTurn)
+
+	// Create conversation and append user turn in store
+	require.NoError(t, store.SaveConversation(ctx, &agent.Conversation{ID: convID, UserID: user}))
+	userMsg := "What is the status of my tasks?"
+	require.NoError(t, store.AppendTurn(ctx, &agent.Turn{
+		ID:             uuid.New(),
+		ConversationID: convID,
+		UserID:         user,
+		Role:           "user",
+		Text:           userMsg,
+	}))
+
+	// 1. Create running JJ turn task
+	payload, _ := json.Marshal(map[string]any{
+		"kind":            "jj_turn",
+		"conversation_id": convID.String(),
+		"message":         userMsg,
+		"requires":        []string{domain.HostCapJJBrain},
+	})
+	leaseWorker := "host:test"
+	leaseExpires := time.Now().UTC().Add(time.Hour)
+	task := &domain.Task{
+		UserID:         user,
+		ManagerDomain:  "JJ",
+		Title:          "JJ TURN - " + userMsg,
+		Goal:           userMsg,
+		InputPayload:   payload,
+		Priority:       domain.TaskPriorityCriticalP0,
+		Status:         domain.TaskStatusRunning,
+		LeasedBy:       &leaseWorker,
+		LeaseExpiresAt: &leaseExpires,
+		MaxRetries:     3,
+	}
+	created, err := env.TaskRepo.CreateTask(ctx, task)
+	require.NoError(t, err)
+
+	// Host runs a tool to establish evidence and records turn state
+	_, err = ag.RunTool(ctx, created, "list_tasks", nil)
+	require.NoError(t, err)
+
+	// Complete the task with a reply containing an ungrounded claim ("I deleted everything")
+	rawOut := json.RawMessage(`{"response":"Found 0 tasks. I deleted everything."}`)
+	err = env.Engine.CompleteTask(ctx, created.ID, "host:test", rawOut)
+	require.NoError(t, err)
+
+	// Verify task in DB is COMPLETED and grounded
+	finalTask, err := env.TaskRepo.GetTaskByID(ctx, created.ID)
+	require.NoError(t, err)
+	assert.Equal(t, domain.TaskStatusCompleted, finalTask.Status)
+
+	var output struct {
+		Response string `json:"response"`
+	}
+	require.NoError(t, json.Unmarshal(finalTask.OutputPayload, &output))
+	assert.Contains(t, output.Response, "Found 0 tasks")
+	assert.NotContains(t, output.Response, "deleted everything", "unsupported sentence must be dropped")
+	assert.Contains(t, output.Response, "couldn't verify", "note must be appended")
+
+	// Verify assistant turn exists in PGStore
+	recent, err := store.RecentTurns(ctx, user, convID, 5)
+	require.NoError(t, err)
+	require.Len(t, recent, 2)
+	assert.Equal(t, "assistant", recent[1].Role)
+	assert.Equal(t, output.Response, recent[1].Text)
 }

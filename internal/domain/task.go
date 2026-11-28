@@ -352,3 +352,14 @@ func (t *Task) SteeringNotes() []string {
 	}
 	return notes
 }
+
+// IsJJTurn reports whether a task is a conversational JJ turn.
+func IsJJTurn(t *Task) bool {
+	if t == nil || len(t.InputPayload) == 0 {
+		return false
+	}
+	var p struct {
+		Kind string `json:"kind"`
+	}
+	return json.Unmarshal(t.InputPayload, &p) == nil && p.Kind == "jj_turn"
+}

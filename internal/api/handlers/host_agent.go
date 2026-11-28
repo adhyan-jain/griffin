@@ -17,7 +17,7 @@ import (
 // AgentToolRunner is the agent's typed tools as an outside caller sees them. *agent.Agent implements it.
 type AgentToolRunner interface {
 	ToolList() []agent.ToolInfo
-	RunTool(ctx context.Context, userID, taskID uuid.UUID, name string, args json.RawMessage) (map[string]any, error)
+	RunTool(ctx context.Context, task *domain.Task, name string, args json.RawMessage) (map[string]any, error)
 }
 
 // TaskGetter reads a task (the task engine implements it).
@@ -86,7 +86,7 @@ func (h HostAgentHandler) CallTool(w http.ResponseWriter, r *http.Request) {
 	if len(args) == 0 && len(req.Arguments) > 0 {
 		args = req.Arguments
 	}
-	resp, err := h.Tools.RunTool(r.Context(), task.UserID, task.ID, r.PathValue("name"), args)
+	resp, err := h.Tools.RunTool(r.Context(), task, r.PathValue("name"), args)
 	if err != nil {
 		httputil.ErrorJSON(w, errors.Join(domain.ErrNotFound, err))
 		return
@@ -122,7 +122,7 @@ func (h HostAgentHandler) WorkerCallTool(w http.ResponseWriter, r *http.Request)
 	if len(args) == 0 && len(req.Arguments) > 0 {
 		args = req.Arguments
 	}
-	resp, err := h.Tools.RunTool(r.Context(), task.UserID, task.ID, r.PathValue("name"), args)
+	resp, err := h.Tools.RunTool(r.Context(), task, r.PathValue("name"), args)
 	if err != nil {
 		httputil.ErrorJSON(w, errors.Join(domain.ErrNotFound, err))
 		return

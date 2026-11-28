@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"testing"
@@ -11,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/griffin/core/internal/agent"
+	"github.com/griffin/core/internal/domain"
 )
 
 type fakeAgent struct {
@@ -29,6 +31,16 @@ func (f *fakeAgent) BrainContext(context.Context, uuid.UUID, uuid.UUID) (string,
 }
 func (f *fakeAgent) RecordUserTurn(_ context.Context, _, _ uuid.UUID, _ string) (uuid.UUID, error) {
 	return uuid.New(), nil
+}
+func (f *fakeAgent) CompleteJJTurn(_ context.Context, _ *domain.Task, rawOutput json.RawMessage) (json.RawMessage, error) {
+	return rawOutput, nil
+}
+func (f *fakeAgent) FailJJTurn(_ context.Context, _ *domain.Task, _ string) (json.RawMessage, error) {
+	if f.res != nil {
+		out, _ := json.Marshal(map[string]any{"response": f.res.Reply, "actions": f.res.Actions})
+		return out, nil
+	}
+	return json.RawMessage(`{"response":"Fallback answer","actions":[]}`), nil
 }
 
 func TestJJChat_AgentAnswersInlineAsOwnerChat(t *testing.T) {

@@ -14,7 +14,6 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/griffin/core/internal/agent"
 	"github.com/griffin/core/internal/api/httputil"
 	"github.com/griffin/core/internal/api/middleware"
 	"github.com/griffin/core/internal/domain"
@@ -284,34 +283,13 @@ func (h *TaskHandler) fallbackJJTurn(ctx context.Context, task *domain.Task) *do
 		return task
 	}
 
-	var p struct {
-		ConversationID string `json:"conversation_id"`
-		Message        string `json:"message"`
-	}
-	if err := json.Unmarshal(claimed.InputPayload, &p); err != nil {
-		return claimed
-	}
-	convID, err := uuid.Parse(p.ConversationID)
-	if err != nil {
-		convID = uuid.New()
-	}
-
-	res, err := h.agent.Run(ctx, agent.Input{
-		UserID:         task.UserID,
-		ConversationID: convID,
-		Message:        p.Message,
-		Origin:         agent.OriginOwnerChat,
-	})
+	out, err := h.agent.FailJJTurn(ctx, claimed, "deadline reached")
 	if err != nil {
 		slog.Error("jj_turn deadline fallback: agent failed", "task_id", task.ID, "error", err)
 		_, _ = h.taskRepo.ReleaseLeasedTask(ctx, task.ID, "JJ_FALLBACK")
 		return claimed
 	}
 
-	out, _ := json.Marshal(map[string]any{
-		"response": res.Reply,
-		"actions":  res.Actions,
-	})
 	if err := h.engine.CompleteTask(ctx, task.ID, "JJ_FALLBACK", out); err != nil {
 		slog.Error("jj_turn deadline fallback: CompleteTask failed", "task_id", task.ID, "error", err)
 		return claimed

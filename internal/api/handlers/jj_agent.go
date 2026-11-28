@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"context"
+	"encoding/json"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -22,6 +23,8 @@ type ChatAgent interface {
 	Undo(ctx context.Context, userID uuid.UUID, actionID string) (string, error)
 	BrainContext(ctx context.Context, userID, convID uuid.UUID) (string, error)
 	RecordUserTurn(ctx context.Context, userID, convID uuid.UUID, message string) (uuid.UUID, error)
+	CompleteJJTurn(ctx context.Context, task *domain.Task, rawOutput json.RawMessage) (json.RawMessage, error)
+	FailJJTurn(ctx context.Context, task *domain.Task, reason string) (json.RawMessage, error)
 }
 
 // WithAgent lets chat answer with the tool-using agent; nil keeps the old path for every message.

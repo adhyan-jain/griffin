@@ -141,6 +141,10 @@ func NewServer(deps ServerDependencies) *Server {
 	if deps.OrchRepo != nil && deps.Orchestrator == nil && deps.Engine != nil && deps.TaskRepo != nil {
 		deps.Orchestrator = service.NewJJOrchestrator(deps.Engine, deps.OrchRepo, deps.TaskRepo, deps.ManagerRegistry, deps.Factory, nil, deps.Logger)
 	}
+	if deps.Agent != nil && deps.Engine != nil {
+		deps.Engine.OnJJTurnComplete(deps.Agent.CompleteJJTurn)
+		deps.Engine.OnJJTurnFail(deps.Agent.FailJJTurn)
+	}
 
 	mux := http.NewServeMux()
 

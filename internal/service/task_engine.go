@@ -44,6 +44,10 @@ type TaskEngine struct {
 	onActionDecided func(ctx context.Context, a *domain.Approval, approved bool)
 	// onPostingMissing is told when an application draft says its posting does not exist, so the listing is closed.
 	onPostingMissing func(ctx context.Context, userID uuid.UUID, company, role string)
+	// onJJTurnComplete transforms a completed JJ turn output (grounding check, actions, turn append).
+	onJJTurnComplete func(ctx context.Context, task *domain.Task, output json.RawMessage) (json.RawMessage, error)
+	// onJJTurnFail handles a failed JJ turn with fallback (Gemini fallback, quota exhaustion note).
+	onJJTurnFail func(ctx context.Context, task *domain.Task, reason string) (json.RawMessage, error)
 }
 
 // OnPackageDecided sets what happens when the owner decides on an application package.
@@ -79,6 +83,16 @@ func (e *TaskEngine) OnSubmitFinished(f func(ctx context.Context, task *domain.T
 // OnApplicationApproved sets what happens when the owner approves an application draft.
 func (e *TaskEngine) OnApplicationApproved(f func(ctx context.Context, a *domain.Approval)) {
 	e.onApplicationApproved = f
+}
+
+// OnJJTurnComplete sets what happens when a JJ turn task completes.
+func (e *TaskEngine) OnJJTurnComplete(f func(ctx context.Context, task *domain.Task, output json.RawMessage) (json.RawMessage, error)) {
+	e.onJJTurnComplete = f
+}
+
+// OnJJTurnFail sets what happens when a JJ turn task fails.
+func (e *TaskEngine) OnJJTurnFail(f func(ctx context.Context, task *domain.Task, reason string) (json.RawMessage, error)) {
+	e.onJJTurnFail = f
 }
 
 // FinishNotifier is told when a top-level task finishes, so the owner can be told. It must be quick and must
@@ -245,6 +259,13 @@ func (e *TaskEngine) CompleteTask(ctx context.Context, taskID uuid.UUID, workerI
 	if workerID != orchestratorWorkerID && domain.IsEmptyOutput(output) {
 		return errors.Join(domain.ErrValidation, errors.New("task output is empty: a task cannot be completed without a result"))
 	}
+	if e.onJJTurnComplete != nil {
+		if t, gerr := e.taskRepo.GetTaskByID(ctx, taskID); gerr == nil && t != nil && domain.IsJJTurn(t) {
+			if transformed, err := e.onJJTurnComplete(ctx, t, output); err == nil && len(transformed) > 0 {
+				output = transformed
+			}
+		}
+	}
 	e.createProposals(ctx, taskID, output) // before the proposing task completes, so each proposal can depend on it
 	err := e.taskRepo.CompleteTask(ctx, taskID, workerID, output)
 	if err != nil {
@@ -332,6 +353,12 @@ func (e *TaskEngine) FailTask(ctx context.Context, taskID uuid.UUID, workerID st
 	task, err := e.taskRepo.GetTaskByID(ctx, taskID)
 	if err != nil {
 		return fmt.Errorf("task_engine: fail task lookup: %w", err)
+	}
+
+	if e.onJJTurnFail != nil && domain.IsJJTurn(task) {
+		if fallbackOut, ferr := e.onJJTurnFail(ctx, task, reason); ferr == nil && len(fallbackOut) > 0 {
+			return e.CompleteTask(ctx, taskID, workerID, fallbackOut)
+		}
 	}
 
 	// Calculate exponential backoff with jitter

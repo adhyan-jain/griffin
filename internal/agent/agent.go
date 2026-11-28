@@ -129,6 +129,13 @@ const (
 	maxHandleChars = 40000
 )
 
+// TaskTurnState records per-task execution state for outside model runs (the external brain).
+type TaskTurnState struct {
+	SawUntrusted bool     `json:"saw_untrusted,omitempty"`
+	Actions      []Action `json:"actions,omitempty"`
+	Evidence     string   `json:"evidence,omitempty"`
+}
+
 // WorkingSet is the ids a conversation has seen and the large results kept for read_more.
 type WorkingSet struct {
 	IDs           []string          `json:"ids,omitempty"`
@@ -137,6 +144,8 @@ type WorkingSet struct {
 	SummarizedSeq int64             `json:"summarized_seq,omitempty"`
 	// Job is the state of a long job running in this conversation (see jobs.go); chats never set it.
 	Job *JobState `json:"job,omitempty"`
+	// TaskTurns records state for each active brain task run in this conversation, keyed by task ID.
+	TaskTurns map[string]*TaskTurnState `json:"task_turns,omitempty"`
 }
 
 func (w *WorkingSet) has(id string) bool {

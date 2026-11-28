@@ -12,7 +12,9 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -29,6 +31,100 @@ var (
 	// ErrBlocked means the model declined to answer.
 	ErrBlocked = errors.New("gemini: the model declined to answer")
 )
+
+var retryDelayRe = regexp.MustCompile(`(?i)(?:retry after|wait)\s+(\d+(?:\.\d+)?)\s*s`)
+
+// QuotaExhaustedError records that a model ran out of quota or was rate-limited.
+type QuotaExhaustedError struct {
+	Model      string
+	RetryDelay time.Duration
+	ResetTime  time.Time
+	Message    string
+}
+
+func (e *QuotaExhaustedError) Error() string {
+	resetStr := e.ResetTime.UTC().Format("15:04:05 UTC")
+	return fmt.Sprintf("gemini: model %q quota exhausted until %s", e.Model, resetStr)
+}
+
+func (e *QuotaExhaustedError) Is(target error) bool {
+	return target == ErrRateLimited
+}
+
+// AsQuotaExhausted checks whether err is or wraps a *QuotaExhaustedError.
+func AsQuotaExhausted(err error) (*QuotaExhaustedError, bool) {
+	var qe *QuotaExhaustedError
+	if errors.As(err, &qe) {
+		return qe, true
+	}
+	return nil, false
+}
+
+var (
+	exhaustionMu    sync.RWMutex
+	exhaustionCache = make(map[string]time.Time)
+)
+
+func cacheKey(baseURL, model string) string {
+	base := strings.TrimRight(baseURL, "/")
+	if base == "" {
+		base = defaultBaseURL
+	}
+	return base + "/" + model
+}
+
+func markModelExhausted(baseURL, model string, until time.Time) {
+	exhaustionMu.Lock()
+	defer exhaustionMu.Unlock()
+	exhaustionCache[cacheKey(baseURL, model)] = until
+}
+
+func isModelExhausted(baseURL, model string) (time.Time, bool) {
+	exhaustionMu.RLock()
+	defer exhaustionMu.RUnlock()
+	until, ok := exhaustionCache[cacheKey(baseURL, model)]
+	if !ok {
+		return time.Time{}, false
+	}
+	if time.Now().After(until) {
+		return time.Time{}, false
+	}
+	return until, true
+}
+
+// ResetExhaustionCache clears cached quota exhaustion records.
+func ResetExhaustionCache() {
+	exhaustionMu.Lock()
+	defer exhaustionMu.Unlock()
+	exhaustionCache = make(map[string]time.Time)
+}
+
+func parseRetryDelay(data []byte) time.Duration {
+	var payload struct {
+		Error struct {
+			Message string `json:"message"`
+			Details []struct {
+				RetryDelay string `json:"retryDelay"`
+			} `json:"details"`
+		} `json:"error"`
+	}
+	if json.Unmarshal(data, &payload) == nil {
+		for _, d := range payload.Error.Details {
+			if d.RetryDelay != "" {
+				s := strings.TrimSuffix(strings.TrimSpace(d.RetryDelay), "s")
+				if secs, err := time.ParseDuration(s + "s"); err == nil && secs > 0 {
+					return secs
+				}
+			}
+		}
+		if match := retryDelayRe.FindStringSubmatch(payload.Error.Message); len(match) > 1 {
+			if secs, err := time.ParseDuration(match[1] + "s"); err == nil && secs > 0 {
+				return secs
+			}
+		}
+	}
+	return 60 * time.Second
+}
 
 // Image holds base64-encoded image data and its MIME type for multimodal inference.
 type Image struct {
@@ -95,8 +191,12 @@ func unavailable(err error) bool {
 	if errors.Is(err, ErrRateLimited) {
 		return true
 	}
+	var qe *QuotaExhaustedError
+	if errors.As(err, &qe) {
+		return true
+	}
 	msg := err.Error()
-	return strings.Contains(msg, "gemini: HTTP 5") || strings.Contains(msg, "gemini: HTTP 404")
+	return strings.Contains(msg, "gemini: HTTP 5") || strings.Contains(msg, "gemini: HTTP 404") || strings.Contains(msg, "RESOURCE_EXHAUSTED")
 }
 
 func (c *Client) chat(ctx context.Context, system string, turns []Turn) (string, error) {
@@ -216,6 +316,14 @@ func (c *Client) post(ctx context.Context, raw []byte) ([]byte, error) {
 	if model == "" {
 		model = DefaultModel
 	}
+	if reset, ok := isModelExhausted(c.BaseURL, model); ok {
+		return nil, &QuotaExhaustedError{
+			Model:      model,
+			RetryDelay: time.Until(reset),
+			ResetTime:  reset,
+			Message:    "model quota exhausted (cached)",
+		}
+	}
 	base := strings.TrimRight(c.BaseURL, "/")
 	if base == "" {
 		base = defaultBaseURL
@@ -256,8 +364,17 @@ func (c *Client) post(ctx context.Context, raw []byte) ([]byte, error) {
 		}
 
 		if resp.StatusCode == http.StatusServiceUnavailable || resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500 {
-			if resp.StatusCode == http.StatusTooManyRequests {
-				lastErr = ErrRateLimited
+			if resp.StatusCode == http.StatusTooManyRequests || strings.Contains(string(data), "RESOURCE_EXHAUSTED") {
+				delay := parseRetryDelay(data)
+				reset := time.Now().Add(delay)
+				markModelExhausted(c.BaseURL, model, reset)
+				lastErr = &QuotaExhaustedError{
+					Model:      model,
+					RetryDelay: delay,
+					ResetTime:  reset,
+					Message:    apiMessage(data),
+				}
+				break
 			} else {
 				lastErr = fmt.Errorf("gemini: HTTP %d: %s", resp.StatusCode, apiMessage(data))
 			}
@@ -273,7 +390,6 @@ func (c *Client) post(ctx context.Context, raw []byte) ([]byte, error) {
 		return nil, lastErr
 	}
 	return data, nil
-
 }
 
 func apiMessage(data []byte) string {

@@ -20,8 +20,8 @@ type fakeToolRunner struct{ calls []string }
 func (f *fakeToolRunner) ToolList() []agent.ToolInfo {
 	return []agent.ToolInfo{{Name: "list_tasks", Description: "d", InputSchema: map[string]any{"type": "object"}}}
 }
-func (f *fakeToolRunner) RunTool(_ context.Context, user, task uuid.UUID, name string, _ json.RawMessage) (map[string]any, error) {
-	f.calls = append(f.calls, user.String()+"/"+task.String()+"/"+name)
+func (f *fakeToolRunner) RunTool(_ context.Context, task *domain.Task, name string, _ json.RawMessage) (map[string]any, error) {
+	f.calls = append(f.calls, task.UserID.String()+"/"+task.ID.String()+"/"+name)
 	return map[string]any{"result": "ok"}, nil
 }
 
