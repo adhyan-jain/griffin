@@ -9,7 +9,7 @@ import { api, type Artifact, type Task, type TaskAttempt, type TaskEvent } from 
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { PriorityBadge, StatusBadge, isDone } from "@/components/StatusBadge";
+import { PriorityBadge, RiskBadge, StatusBadge, isDone } from "@/components/StatusBadge";
 import { EmptyState, ErrorNote, PageContainer, formatBytes, timeAgo } from "@/components/page";
 import { ResponsiveDialog } from "@/components/responsive-dialog";
 import { TaskRow } from "@/components/task-row";
@@ -207,6 +207,7 @@ export default function TaskDetailPage({ params }: { params: Promise<{ id: strin
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
           <StatusBadge status={task.status} />
           <PriorityBadge priority={task.priority} />
+          <RiskBadge tier={task.risk} />
           <span className="text-xs text-muted-foreground">
             {task.manager_domain} · started {timeAgo(task.started_at ?? task.created_at)}
             {task.retry_count > 0 ? ` · retry ${task.retry_count}/${task.max_retries}` : ""}

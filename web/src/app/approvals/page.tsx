@@ -333,7 +333,7 @@ export default function ApprovalsPage() {
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex flex-wrap items-center gap-2">
-                    <RiskBadge risk={a.risk_level} />
+                    <RiskBadge risk={a.risk_level} autoApproved={a.status === "APPROVED" && Boolean(a.decision_reason && a.decision_reason.startsWith("auto-rule"))} />
                     <span className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${isJobApply ? "bg-primary/20 text-primary border border-primary/30" : "bg-muted text-muted-foreground"}`}>
                       {approvalKind(a.action_type).badge}
                     </span>

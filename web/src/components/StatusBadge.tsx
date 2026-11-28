@@ -42,20 +42,7 @@ export function PriorityBadge({ priority }: { priority: TaskPriority }) {
   return <span className={cn("text-xs font-medium", p.className)}>{p.label}</span>;
 }
 
-const RISK: Record<string, string> = {
-  LOW: "bg-success/15 text-success",
-  MEDIUM: "bg-warning/15 text-warning",
-  HIGH: "bg-destructive/15 text-destructive",
-  CRITICAL: "bg-destructive text-white",
-};
-
-export function RiskBadge({ risk }: { risk: Approval["risk_level"] }) {
-  return (
-    <Badge variant="outline" className={cn("border-transparent font-medium", RISK[risk])}>
-      {risk.charAt(0) + risk.slice(1).toLowerCase()} risk
-    </Badge>
-  );
-}
+export { RiskBadge } from "@/components/risk-badge";
 
 export const ACTIVE_STATUSES: string[] = ["RUNNING", "VERIFYING", "RETRYING"];
 export const WAITING_STATUSES: string[] = ["QUEUED", "CREATED", "ROUTED", "WAITING_FOR_DEPENDENCY"];

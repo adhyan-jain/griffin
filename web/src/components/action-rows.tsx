@@ -3,8 +3,9 @@
 import Link from "next/link";
 import { useState } from "react";
 import { Check, Clock, Undo2, Wrench } from "lucide-react";
-import { api, type JJAction } from "@/lib/api";
+import { api, type JJAction, type RiskTier } from "@/lib/api";
 import { Button } from "@/components/ui/button";
+import { RiskBadge } from "@/components/risk-badge";
 
 type UndoState = { phase: "idle" } | { phase: "busy" } | { phase: "done" } | { phase: "error"; message: string };
 
@@ -22,10 +23,20 @@ function ActionRow({ action }: { action: JJAction }) {
     }
   };
 
+  const tier: RiskTier =
+    action.effect === "read"
+      ? "safe"
+      : action.effect === "internal" || Boolean(action.undo_id)
+      ? "reversible"
+      : action.effect === "external" || Boolean(action.pending)
+      ? "outward"
+      : "safe";
+
   return (
     <li className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground" data-testid="jj-action">
       <Wrench className="size-3 shrink-0" aria-hidden />
       <span className="min-w-0 break-words">{action.summary}</span>
+      <RiskBadge tier={tier} />
       {action.pending && (
         <Link
           href="/approvals"

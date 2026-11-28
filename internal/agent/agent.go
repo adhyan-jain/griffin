@@ -217,6 +217,7 @@ type Action struct {
 // ActionView is an Action as the client sees it.
 type ActionView struct {
 	Tool    string `json:"tool"`
+	Effect  Effect `json:"effect,omitempty"`
 	Summary string `json:"summary"`
 	UndoID  string `json:"undo_id,omitempty"`
 	Pending bool   `json:"pending,omitempty"`
@@ -224,7 +225,7 @@ type ActionView struct {
 
 // View hides the undo data and offers Undo only while it can still run.
 func (a Action) View() ActionView {
-	v := ActionView{Tool: a.Tool, Summary: a.Summary, Pending: a.Pending}
+	v := ActionView{Tool: a.Tool, Effect: a.Effect, Summary: a.Summary, Pending: a.Pending}
 	if a.Undo != nil && !a.Undo.Used {
 		v.UndoID = a.ID
 	}

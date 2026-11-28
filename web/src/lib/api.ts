@@ -36,6 +36,8 @@ export type TaskStatus =
 
 export type TaskPriority = "CRITICAL_P0" | "HIGH_P1" | "NORMAL_P2" | "BACKGROUND_P3";
 
+export type RiskTier = "safe" | "reversible" | "outward";
+
 export const PRIORITIES: { value: TaskPriority; label: string }[] = [
   { value: "CRITICAL_P0", label: "Critical" },
   { value: "HIGH_P1", label: "High" },
@@ -56,6 +58,7 @@ export interface Task {
   output_payload?: unknown;
   status: TaskStatus;
   priority: TaskPriority;
+  risk?: RiskTier;
   /** The worker (or "JJ_ORCHESTRATOR" for a coordinating parent) holding the task's lease. */
   leased_by?: string | null;
   retry_count: number;
@@ -352,6 +355,7 @@ export interface DeviceNote {
 /** One thing JJ did during an agent turn. `pending`: waiting in Approvals. `undo_id`: reversible once. */
 export interface JJAction {
   tool: string;
+  effect?: "read" | "internal" | "external" | RiskTier;
   summary: string;
   undo_id?: string;
   pending?: boolean;
