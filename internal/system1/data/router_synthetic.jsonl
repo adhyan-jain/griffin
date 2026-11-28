@@ -1,0 +1,455 @@
+{"text": "find software engineering internships for summer 2027", "label": "career"}
+{"text": "tailor my resume for the backend engineer opening at Razorpay", "label": "career"}
+{"text": "draft cold email to stripe recruiter applying for software engineer internship", "label": "career"}
+{"text": "apply for the SDE intern role at Google with job id 98124", "label": "career"}
+{"text": "track my internship applications in my career tracker spreadsheet", "label": "career"}
+{"text": "write a targeted cover letter for Palantir forward deployed software engineer", "label": "career"}
+{"text": "prepare for my system design and coding interview tomorrow", "label": "career"}
+{"text": "search for remote Go and backend developer internship positions", "label": "career"}
+{"text": "how do I ask an alumnus for a job referral to Microsoft for an SDE job", "label": "career"}
+{"text": "review my resume draft and check for action verbs and quantified impact", "label": "career"}
+{"text": "check the status of my job application at Databricks", "label": "career"}
+{"text": "find entry level backend developer jobs in Bangalore", "label": "career"}
+{"text": "update my application status to interview scheduled for Acme Corp", "label": "career"}
+{"text": "what questions should I ask the engineering hiring manager at the end of the interview", "label": "career"}
+{"text": "generate interview practice questions for data structures and algorithms", "label": "career"}
+{"text": "prepare an application package with tailored resume and cover letter for Uber", "label": "career"}
+{"text": "how to negotiate intern salary offer and stipend compensation", "label": "career"}
+{"text": "find recruiter email addresses for fintech companies hiring intern engineers", "label": "career"}
+{"text": "practice mock technical interview for software engineering role", "label": "career"}
+{"text": "submit internship job application on company career portal", "label": "career"}
+{"text": "create a study plan for cracking LeetCode medium questions in 4 weeks", "label": "career"}
+{"text": "craft elevator pitch for campus placement career fair", "label": "career"}
+{"text": "find company tech blogs and interview experiences for Goldman Sachs", "label": "career"}
+{"text": "list top startups hiring software engineer interns in India", "label": "career"}
+{"text": "follow up email after technical interview round with hiring manager", "label": "career"}
+{"text": "convert my resume from latex to pdf for tech applications", "label": "career"}
+{"text": "organize target list of 50 tech companies for summer internship drive", "label": "career"}
+{"text": "prep for behavioral interview questions using the STAR framework", "label": "career"}
+{"text": "lookup median salary for graduate software development engineers in Europe", "label": "career"}
+{"text": "find contact information of tech recruiters at top tier hedge funds", "label": "career"}
+{"text": "tailor CV bullet points highlighting distributed systems and Go experience", "label": "career"}
+{"text": "draft thank you note to interviewer after clearing final round", "label": "career"}
+{"text": "review my LinkedIn headline and summary for recruiter outreach", "label": "career"}
+{"text": "schedule daily 2-hour LeetCode and DSA problem solving sessions", "label": "career"}
+{"text": "find hiring managers on LinkedIn posting about open junior backend positions", "label": "career"}
+{"text": "restart the griffin server daemon service", "label": "command"}
+{"text": "stop all background worker tasks immediately", "label": "command"}
+{"text": "check system status and resource usage of the daemon", "label": "command"}
+{"text": "tail the application error logs for the last 10 minutes", "label": "command"}
+{"text": "execute git status and show untracked files", "label": "command"}
+{"text": "run docker compose up -d to launch test database container", "label": "command"}
+{"text": "kill the hanging process with pid 19842", "label": "command"}
+{"text": "deploy latest commit to staging server via ssh command", "label": "command"}
+{"text": "shutdown host machine after current tasks complete", "label": "command"}
+{"text": "clear temporary cache files in /tmp/griffin directory", "label": "command"}
+{"text": "reboot the remote ec2 worker instance", "label": "command"}
+{"text": "trigger manual database backup snapshot command", "label": "command"}
+{"text": "run systemctl status postgresql service", "label": "command"}
+{"text": "flush redis cache and restart in-memory store", "label": "command"}
+{"text": "inspect running container stats with docker stats", "label": "command"}
+{"text": "start the local development server on port 8080", "label": "command"}
+{"text": "print environment variables exported in the current shell session", "label": "command"}
+{"text": "reload configuration file without dropping active connections", "label": "command"}
+{"text": "execute database migrations up to the latest version", "label": "command"}
+{"text": "run disk cleanup command to free up space on root partition", "label": "command"}
+{"text": "kill all zombie background jobs running on worker node", "label": "command"}
+{"text": "pause the task queue scheduler immediately", "label": "command"}
+{"text": "resume task queue processing on worker host", "label": "command"}
+{"text": "run health check probe on all cluster endpoints", "label": "command"}
+{"text": "export current process memory profile using pprof tool", "label": "command"}
+{"text": "restart nginx reverse proxy and test configuration syntax", "label": "command"}
+{"text": "execute shell script deploy.sh with staging arguments", "label": "command"}
+{"text": "kill port 3000 process occupying the web frontend port", "label": "command"}
+{"text": "run gofmt and go vet on all packages in internal directory", "label": "command"}
+{"text": "archive old log files into tar.gz and rotate logs", "label": "command"}
+{"text": "start the griffin mcp server in stdio mode", "label": "command"}
+{"text": "execute curl request to inspect api response headers", "label": "command"}
+{"text": "check open tcp listening ports using netstat or ss command", "label": "command"}
+{"text": "run automated integration test suite against local postgres container", "label": "command"}
+{"text": "terminate active ssh tunnel connected to remote bastion", "label": "command"}
+{"text": "fix race condition in concurrent map access in worker pool", "label": "engineering"}
+{"text": "refactor database transaction logic to use repository pattern", "label": "engineering"}
+{"text": "implement binary search tree with self-balancing red-black rotations in Go", "label": "engineering"}
+{"text": "write unit tests for the token bucket rate limiter middleware", "label": "engineering"}
+{"text": "debug nil pointer dereference panic in task engine dispatcher", "label": "engineering"}
+{"text": "optimize SQL query performance with composite indexes on user_id and created_at", "label": "engineering"}
+{"text": "add grpc endpoint for streaming task event logs to web clients", "label": "engineering"}
+{"text": "implement SHA-256 content addressing for artifact storage", "label": "engineering"}
+{"text": "resolve git merge conflict and fix compilation errors in backend auth package", "label": "engineering"}
+{"text": "profile CPU hotspots during JSON serialization under high load", "label": "engineering"}
+{"text": "design schema migration for adding foreign key constraints with cascade delete", "label": "engineering"}
+{"text": "write REST API handler for updating user profile settings", "label": "engineering"}
+{"text": "implement circuit breaker pattern for external HTTP client calls", "label": "engineering"}
+{"text": "fix memory leak caused by unclosed HTTP response bodies in crawler", "label": "engineering"}
+{"text": "setup Prometheus metrics exporter for HTTP request latencies", "label": "engineering"}
+{"text": "write integration test for user registration and password hashing", "label": "engineering"}
+{"text": "implement LRU cache with O(1) get and put operations", "label": "engineering"}
+{"text": "debug deadlock in mutex acquisition across concurrent Goroutines", "label": "engineering"}
+{"text": "refactor monolithic backend handler into modular go packages and functions", "label": "engineering"}
+{"text": "implement Myers diff algorithm for computing line-level diffs", "label": "engineering"}
+{"text": "write database connection pool configuration with idle timeout and max lifetime", "label": "engineering"}
+{"text": "optimize Dockerfile multi-stage build to reduce final image size to 25MB", "label": "engineering"}
+{"text": "implement JWT authentication middleware with token expiration refresh", "label": "engineering"}
+{"text": "add distributed tracing headers using OpenTelemetry tracer", "label": "engineering"}
+{"text": "implement zero-allocation byte buffer pool for network packet parser", "label": "engineering"}
+{"text": "fix flaky unit test in websocket connection heartbeat test", "label": "engineering"}
+{"text": "write benchmark test to measure allocations per operation in string builder", "label": "engineering"}
+{"text": "implement exponential backoff retry mechanism with jitter for network calls", "label": "engineering"}
+{"text": "refactor error handling to use wrapped errors with %w verb", "label": "engineering"}
+{"text": "design database table partition strategy by month for audit logs", "label": "engineering"}
+{"text": "implement background worker consumer pulling tasks from PostgreSQL queue", "label": "engineering"}
+{"text": "add input validation tags and custom validator for incoming request payloads", "label": "engineering"}
+{"text": "fix CSS flexbox layout overflow bug in responsive mobile navigation", "label": "engineering"}
+{"text": "implement Server-Sent Events SSE handler for real-time task progress updates", "label": "engineering"}
+{"text": "write TypeScript interface definitions matching backend protobuf contracts", "label": "engineering"}
+{"text": "calculate my total monthly expenses and categorize spending", "label": "finance"}
+{"text": "track my university stipend and savings rate for this semester", "label": "finance"}
+{"text": "calculate estimated income tax liability under the new tax regime", "label": "finance"}
+{"text": "review my investment portfolio asset allocation across equity and debt", "label": "finance"}
+{"text": "track monthly salary savings and calculate annual mutual fund returns", "label": "finance"}
+{"text": "track crypto transactions and calculate capital gains tax", "label": "finance"}
+{"text": "budget my monthly allowance for rent, food, and cloud server hosting", "label": "finance"}
+{"text": "compare interest rates on fixed deposits versus liquid mutual funds", "label": "finance"}
+{"text": "record reimbursement claim for flight tickets bought for conference", "label": "finance"}
+{"text": "calculate net worth including bank accounts, stocks, and crypto assets", "label": "finance"}
+{"text": "analyze monthly recurring subscription charges for SaaS tools and streaming", "label": "finance"}
+{"text": "set up automatic monthly recurring transfer to emergency fund", "label": "finance"}
+{"text": "calculate dollar cost averaging returns on index fund investments", "label": "finance"}
+{"text": "prepare expense report spreadsheet with receipt attachments for tax filing", "label": "finance"}
+{"text": "track credit card bill payment due dates and avoid interest penalties", "label": "finance"}
+{"text": "how much runway do I have based on current monthly burn rate", "label": "finance"}
+{"text": "calculate exchange rate conversion fee between USD wire transfer and INR", "label": "finance"}
+{"text": "track dividend payout schedule across portfolio stocks", "label": "finance"}
+{"text": "create annual financial goals plan with savings milestones", "label": "finance"}
+{"text": "calculate compounding interest on five year recurring deposit", "label": "finance"}
+{"text": "split rent and electricity utility bills among roommates", "label": "finance"}
+{"text": "check if I qualify for tax deductions on educational loan interest", "label": "finance"}
+{"text": "review foreign remittance tax collected at source TCS rates", "label": "finance"}
+{"text": "calculate profit margin on freelance web development project", "label": "finance"}
+{"text": "set monthly budget alert when dining out expenses exceed 5000 rupees", "label": "finance"}
+{"text": "track cash flow and working capital for freelance consulting business", "label": "finance"}
+{"text": "calculate risk-adjusted Sharpe ratio for stock investment portfolio", "label": "finance"}
+{"text": "generate yearly profit and loss statement for freelance business", "label": "finance"}
+{"text": "compare personal loan interest rates versus loan against mutual funds", "label": "finance"}
+{"text": "estimate health insurance premium costs and annual tax deduction benefits", "label": "finance"}
+{"text": "plan emergency fund size covering six months of living expenses", "label": "finance"}
+{"text": "calculate return on investment ROI for buying second monitor and chair", "label": "finance"}
+{"text": "track GST payment obligations and input tax credit on business expenses", "label": "finance"}
+{"text": "rebalance investment portfolio to maintain 70-30 equity-debt ratio", "label": "finance"}
+{"text": "check bank account minimum balance requirements and maintenance fees", "label": "finance"}
+{"text": "draft client contract agreement for full stack web development project", "label": "freelance"}
+{"text": "write an Upwork proposal for building a Next.js dashboard with Stripe", "label": "freelance"}
+{"text": "calculate my hourly consulting rate based on target monthly income", "label": "freelance"}
+{"text": "create statement of work SOW with milestone deliverables and timeline", "label": "freelance"}
+{"text": "send invoice reminder to client for overdue milestone payment", "label": "freelance"}
+{"text": "respond to prospective client inquiry on freelance marketplace", "label": "freelance"}
+{"text": "handle scope creep when client requests extra features without extra budget", "label": "freelance"}
+{"text": "draft non-disclosure agreement NDA for client proprietary codebase", "label": "freelance"}
+{"text": "propose fixed-price milestone contract payment structure for freelance client", "label": "freelance"}
+{"text": "write project handover documentation and deployment guide for client", "label": "freelance"}
+{"text": "track billable hours spent on client tasks this week", "label": "freelance"}
+{"text": "how to ask a happy freelance client for a testimonial and LinkedIn review", "label": "freelance"}
+{"text": "set up automated Stripe invoice for recurring monthly maintenance retainer", "label": "freelance"}
+{"text": "draft pitch email offering backend refactoring services to early stage startups", "label": "freelance"}
+{"text": "create professional freelance portfolio showcase highlighting client case studies", "label": "freelance"}
+{"text": "negotiate payment terms of 50% upfront deposit before commencing work", "label": "freelance"}
+{"text": "respond to client request for urgent weekend bug fixes with rush rate", "label": "freelance"}
+{"text": "write proposal for migrating client WordPress blog to static Next.js site", "label": "freelance"}
+{"text": "manage multiple freelance deadlines and client communication expectations", "label": "freelance"}
+{"text": "structure software consulting agreement with clear intellectual property clauses", "label": "freelance"}
+{"text": "how to transition from freelance hourly billing to value-based pricing", "label": "freelance"}
+{"text": "create client onboarding questionnaire to gather project requirements", "label": "freelance"}
+{"text": "draft formal termination notice for freelance contract due to non-payment", "label": "freelance"}
+{"text": "prepare bi-weekly status update report for client engineering stakeholders", "label": "freelance"}
+{"text": "find freelance software contracts on Contra and remote job boards", "label": "freelance"}
+{"text": "write proposal for designing REST API architecture for mobile app client", "label": "freelance"}
+{"text": "negotiate revision limits in client statement of work to prevent endless edits", "label": "freelance"}
+{"text": "calculate self-employment tax obligations for international freelance revenue", "label": "freelance"}
+{"text": "create standardized invoice template with bank wire and IBAN details", "label": "freelance"}
+{"text": "handle difficult client refusing to sign off on completed project milestone", "label": "freelance"}
+{"text": "draft subcontracting agreement when hiring another developer to assist on project", "label": "freelance"}
+{"text": "audit client cloud infrastructure and propose monthly maintenance package", "label": "freelance"}
+{"text": "pitch performance optimization audit service to slow e-commerce sites", "label": "freelance"}
+{"text": "draft project kickoff email outlining milestones, communication channels, and timeline", "label": "freelance"}
+{"text": "write case study detailing how I improved client database query speed by 80%", "label": "freelance"}
+{"text": "brainstorm innovative hackathon project ideas using agentic workflows", "label": "hackathon"}
+{"text": "find open registrations for upcoming AI and Web3 hackathons this weekend", "label": "hackathon"}
+{"text": "draft 3-minute pitch script for hackathon final judging presentation", "label": "hackathon"}
+{"text": "design 24-hour hackathon project roadmap and task allocation for team of four", "label": "hackathon"}
+{"text": "write Devpost project submission description highlighting tech stack and challenges", "label": "hackathon"}
+{"text": "create slide deck outline for hackathon demo showcase", "label": "hackathon"}
+{"text": "plan live demo architecture to ensure zero failure during judges presentation", "label": "hackathon"}
+{"text": "target specific sponsor prize bounties for best use of Gemini API", "label": "hackathon"}
+{"text": "form a hackathon team with frontend designer and backend engineer on Discord", "label": "hackathon"}
+{"text": "build quick prototype frontend with Tailwind UI components for hackathon demo", "label": "hackathon"}
+{"text": "write elevator pitch for judges visiting our hackathon booth", "label": "hackathon"}
+{"text": "record 2-minute video demo walkthrough for virtual hackathon submission", "label": "hackathon"}
+{"text": "review hackathon judging criteria: innovation, execution, and technical complexity", "label": "hackathon"}
+{"text": "find hardware hacks and IoT categories in regional college hackathons", "label": "hackathon"}
+{"text": "prepare fallback pre-recorded demo video in case venue wifi drops during pitch", "label": "hackathon"}
+{"text": "brainstorm social impact hackathon solutions addressing accessibility", "label": "hackathon"}
+{"text": "select lightweight backend stack to build working MVP in under 12 hours", "label": "hackathon"}
+{"text": "submit pull request to hackathon repo before the strict Sunday morning cutoff", "label": "hackathon"}
+{"text": "draft problem statement and value proposition slide for hackathon deck", "label": "hackathon"}
+{"text": "configure mock API server for hackathon demo to avoid rate limiting issues", "label": "hackathon"}
+{"text": "coordinate sprint shifts and resting schedule for overnight hackathon hack", "label": "hackathon"}
+{"text": "write clean README with setup instructions and architecture diagram for judges", "label": "hackathon"}
+{"text": "choose memorable project name and logo branding for hackathon entry", "label": "hackathon"}
+{"text": "pitch blockchain verifiable credentials solution for privacy hackathon track", "label": "hackathon"}
+{"text": "prepare answers for potential judge questions regarding scalability and cost", "label": "hackathon"}
+{"text": "find international collegiate hackathons with travel grant stipends for finalists", "label": "hackathon"}
+{"text": "test deployed demo link on Vercel and Railway before final submission deadline", "label": "hackathon"}
+{"text": "draft team intro slide highlighting diverse skills of hackathon participants", "label": "hackathon"}
+{"text": "brainstorm hackathon project idea leveraging multimodal camera and audio APIs", "label": "hackathon"}
+{"text": "review winner projects from previous year hackathons to analyze winning patterns", "label": "hackathon"}
+{"text": "prioritize feature set for hackathon MVP: eliminate non-essential nice-to-haves", "label": "hackathon"}
+{"text": "setup team Git repository with branch protection and automatic deploy previews", "label": "hackathon"}
+{"text": "create interactive Figma prototype to showcase future vision during hackathon pitch", "label": "hackathon"}
+{"text": "submit project before countdown timer expires on hackathon portal", "label": "hackathon"}
+{"text": "plan victory celebration dinner after completing intense 36-hour hackathon", "label": "hackathon"}
+{"text": "explain how the Raft consensus algorithm guarantees leader election and safety", "label": "learning"}
+{"text": "explain the difference between optimistic and pessimistic concurrency control", "label": "learning"}
+{"text": "tutorial on how memory virtual paging and translation lookaside buffers work", "label": "learning"}
+{"text": "teach me the mathematical intuition behind backpropagation in neural networks", "label": "learning"}
+{"text": "what is the difference between TCP and UDP at the transport layer", "label": "learning"}
+{"text": "explain how LSM trees work in modern key-value storage engines like RocksDB", "label": "learning"}
+{"text": "understand how zero-knowledge proofs work using the Ali Baba cave analogy", "label": "learning"}
+{"text": "explain how Go runtime scheduler work-stealing algorithm distributes Goroutines", "label": "learning"}
+{"text": "tutorial on building an abstract syntax tree parser from scratch", "label": "learning"}
+{"text": "explain the CAP theorem and PACELC theorem with real-world database examples", "label": "learning"}
+{"text": "how does consistent hashing work with virtual nodes in distributed caches", "label": "learning"}
+{"text": "teach me how B-tree index balancing and page splits work in relational databases", "label": "learning"}
+{"text": "explain how asymmetric RSA cryptography enables secure key exchange", "label": "learning"}
+{"text": "what is the difference between process memory isolation and thread memory sharing", "label": "learning"}
+{"text": "tutorial on quantum computing qubits, superposition, and entanglement for beginners", "label": "learning"}
+{"text": "explain how attention mechanisms in Transformer models compute query key value dot products", "label": "learning"}
+{"text": "teach me the fundamentals of functional programming: immutability and monads", "label": "learning"}
+{"text": "explain how garbage collection generational mark-and-sweep works in V8 and Go", "label": "learning"}
+{"text": "how do operating systems handle hardware interrupts and context switching", "label": "learning"}
+{"text": "tutorial on compiler optimization techniques: dead code elimination and loop unrolling", "label": "learning"}
+{"text": "explain the mathematics behind singular value decomposition SVD in linear algebra", "label": "learning"}
+{"text": "what is the difference between symmetric multiprocessing SMP and NUMA architecture", "label": "learning"}
+{"text": "teach me how distributed transactions work with two-phase commit protocol 2PC", "label": "learning"}
+{"text": "explain how vector databases perform approximate nearest neighbor ANN search with HNSW", "label": "learning"}
+{"text": "tutorial on discrete mathematics: graph theory, Euler paths, and Hamiltonian cycles", "label": "learning"}
+{"text": "explain how HTTP/3 uses QUIC protocol over UDP to eliminate head-of-line blocking", "label": "learning"}
+{"text": "teach me the fundamentals of reinforcement learning: Markov decision processes and Q-learning", "label": "learning"}
+{"text": "explain how Linux namespaces and cgroups provide container isolation under Docker", "label": "learning"}
+{"text": "what is the difference between row-oriented and column-oriented database storage", "label": "learning"}
+{"text": "tutorial on cryptography: how elliptic curve Diffie-Hellman ECDH key exchange works", "label": "learning"}
+{"text": "explain how epoll and event loops achieve C10k scalability in high performance servers", "label": "learning"}
+{"text": "teach me how floating point numbers are represented under IEEE 754 standard", "label": "learning"}
+{"text": "explain how cache coherence protocols like MESI maintain multi-core consistency", "label": "learning"}
+{"text": "tutorial on dynamic programming: memoization versus bottom-up tabulation strategies", "label": "learning"}
+{"text": "explain the intuition behind diffusion models for image generation and score matching", "label": "learning"}
+{"text": "find university alumni working as senior engineers at Databricks and Stripe", "label": "networking"}
+{"text": "draft polite LinkedIn connection request to engineering director at Google", "label": "networking"}
+{"text": "send LinkedIn message to college alumnus asking for informal networking coffee chat", "label": "networking"}
+{"text": "draft email reaching out to open source maintainer to discuss collaboration", "label": "networking"}
+{"text": "connect with fellow computer science students participating in Google Summer of Code", "label": "networking"}
+{"text": "find contact details of tech meetup organizers in Bangalore", "label": "networking"}
+{"text": "draft message to follow up with an engineer I met at KubeCon conference", "label": "networking"}
+{"text": "how to ask for a professional introduction through a mutual connection on LinkedIn", "label": "networking"}
+{"text": "expand professional network among systems engineers and compiler developers", "label": "networking"}
+{"text": "draft message thanking senior engineer for career advice during mentoring session", "label": "networking"}
+{"text": "find alumni from my college working in foreign tech hubs in London and Zurich", "label": "networking"}
+{"text": "draft cold outreach note asking about engineering culture at high-growth startup", "label": "networking"}
+{"text": "join active developer communities and Discord channels for Go programmers", "label": "networking"}
+{"text": "how to reconnect with former manager and colleagues after two years", "label": "networking"}
+{"text": "draft invitation for local tech meetup speaker on distributed systems", "label": "networking"}
+{"text": "write polite follow up message after sending connection request that was accepted", "label": "networking"}
+{"text": "reach out to local tech founders on LinkedIn for networking and advice", "label": "networking"}
+{"text": "draft message asking an engineer if their team has open headcount for interns", "label": "networking"}
+{"text": "how to network effectively at tech conferences without feeling awkward", "label": "networking"}
+{"text": "reach out to speaker after their conference talk to ask a follow up question", "label": "networking"}
+{"text": "draft LinkedIn message congratulating connection on their new engineering role", "label": "networking"}
+{"text": "connect with PhD researchers working in distributed consensus and formal verification", "label": "networking"}
+{"text": "how to maintain long term relationships with mentors and professional connections", "label": "networking"}
+{"text": "draft cold message to engineering VP expressing genuine appreciation for their tech blog", "label": "networking"}
+{"text": "find engineering leaders who actively mentor early career software developers", "label": "networking"}
+{"text": "write personalized connection note mentioning mutual interest in open source storage", "label": "networking"}
+{"text": "ask connection for advice on transitioning from college to full time software engineer", "label": "networking"}
+{"text": "send thank you email to host of engineering podcast after listening to great episode", "label": "networking"}
+{"text": "join university alumni association group on LinkedIn and introduce myself", "label": "networking"}
+{"text": "draft outreach to organizer of local Golang user group meetup", "label": "networking"}
+{"text": "how to politely ask a senior engineer to review my open source portfolio", "label": "networking"}
+{"text": "reconnect with old internship co-interns and share current career updates", "label": "networking"}
+{"text": "reach out to developer advocate on Twitter to ask about upcoming community hackathons", "label": "networking"}
+{"text": "draft note asking university senior about their experience interviewing at top tech firms", "label": "networking"}
+{"text": "build professional network with engineers building database internals and distributed systems", "label": "networking"}
+{"text": "book flight tickets from Delhi to Bangalore for next month conference", "label": "personal_ops"}
+{"text": "add dentist appointment to my Google Calendar for Friday at 3pm", "label": "personal_ops"}
+{"text": "create weekly grocery shopping list with fresh produce, milk, and eggs", "label": "personal_ops"}
+{"text": "set reminder to take daily multivitamin and prescription medicine at 9am", "label": "personal_ops"}
+{"text": "organize workout routine for gym: push pull legs split with progressive overload", "label": "personal_ops"}
+{"text": "find top rated vegetarian restaurants near Koramangala for dinner with friends", "label": "personal_ops"}
+{"text": "track daily water intake and remind me to drink 3 liters of water", "label": "personal_ops"}
+{"text": "schedule car maintenance service and oil change for this Saturday morning", "label": "personal_ops"}
+{"text": "plan weekend getaway road trip itinerary including hotel and driving route", "label": "personal_ops"}
+{"text": "remind me to water the balcony plants and feed the cat before leaving", "label": "personal_ops"}
+{"text": "organize my daily morning routine: meditation, journaling, and 30-minute run", "label": "personal_ops"}
+{"text": "find laundromat or dry cleaning service with home pickup in my neighborhood", "label": "personal_ops"}
+{"text": "create packing checklist for weekend trip: clothes, toothbrush, and charger", "label": "personal_ops"}
+{"text": "set up recurring calendar reminder for cleaning apartment and washing bedsheets", "label": "personal_ops"}
+{"text": "track sleep schedule and calculate average hours of deep sleep this week", "label": "personal_ops"}
+{"text": "find reliable plumber to fix leaking faucet in bathroom", "label": "personal_ops"}
+{"text": "schedule annual health checkup and blood test at local diagnostic clinic", "label": "personal_ops"}
+{"text": "organize bookshelf and list books to donate to local public library", "label": "personal_ops"}
+{"text": "remind me to renew passport before expiration in six months", "label": "personal_ops"}
+{"text": "plan nutritious meal prep recipes for lunches throughout the work week", "label": "personal_ops"}
+{"text": "set reminder to call parents this Sunday evening at 7pm", "label": "personal_ops"}
+{"text": "track personal habits: reading 20 pages daily and avoiding sugary snacks", "label": "personal_ops"}
+{"text": "find best mobile phone postpaid plan with international data roaming", "label": "personal_ops"}
+{"text": "schedule haircut appointment at salon for tomorrow afternoon", "label": "personal_ops"}
+{"text": "create morning checklist before leaving home: keys, wallet, laptop charger, water bottle", "label": "personal_ops"}
+{"text": "organize wardrobe and prepare seasonal clothes for winter weather", "label": "personal_ops"}
+{"text": "remind me to water indoor houseplants every Tuesday and Friday morning", "label": "personal_ops"}
+{"text": "plan daily commute route avoiding peak rush hour traffic congestion", "label": "personal_ops"}
+{"text": "remind me to take a 10-minute stretch break and rest my eyes from screen", "label": "personal_ops"}
+{"text": "find optometrist to update eyeglasses prescription and order new frames", "label": "personal_ops"}
+{"text": "create emergency contacts card with blood group, allergies, and family phone numbers", "label": "personal_ops"}
+{"text": "track daily step count and encourage me to hit 10,000 steps daily", "label": "personal_ops"}
+{"text": "organize digital photos into categorized albums: family, vacations, and events", "label": "personal_ops"}
+{"text": "schedule pest control service for apartment kitchen this weekend", "label": "personal_ops"}
+{"text": "remind me to pick up dry cleaned suit from store on my way home", "label": "personal_ops"}
+{"text": "brainstorm startup ideas solving knowledge management for remote engineering teams", "label": "product_ideas"}
+{"text": "define user personas and target audience for local-first personal AI assistant", "label": "product_ideas"}
+{"text": "identify core value proposition and unique differentiator for our developer tool", "label": "product_ideas"}
+{"text": "prioritize product roadmap features for startup MVP launch", "label": "product_ideas"}
+{"text": "brainstorm monetization strategies: usage-based billing versus flat monthly subscription", "label": "product_ideas"}
+{"text": "design customer onboarding workflow to reduce drop-off during first 5 minutes", "label": "product_ideas"}
+{"text": "evaluate product-market fit metrics: Sean Ellis 40% very disappointed survey", "label": "product_ideas"}
+{"text": "create user journey map from landing page visit to first successful workflow completion", "label": "product_ideas"}
+{"text": "brainstorm ideas for viral growth loops and referral incentives for developer product", "label": "product_ideas"}
+{"text": "draft pitch deck narrative: problem statement, solution, market size, and traction", "label": "product_ideas"}
+{"text": "prioritize backlog items: bug fixes versus new enterprise collaboration features", "label": "product_ideas"}
+{"text": "brainstorm lightweight mobile companion app concepts for desktop power users", "label": "product_ideas"}
+{"text": "design gamification mechanics to increase weekly active user retention in SaaS tool", "label": "product_ideas"}
+{"text": "evaluate freemium feature gating: what belongs in free tier versus enterprise tier", "label": "product_ideas"}
+{"text": "create lean canvas for automated job application assistant startup concept", "label": "product_ideas"}
+{"text": "brainstorm ways to reduce user friction during API key setup and configuration", "label": "product_ideas"}
+{"text": "define key performance indicators KPIs for new product feature launch", "label": "product_ideas"}
+{"text": "brainstorm micro-SaaS ideas that can be built and launched by solo developer in 30 days", "label": "product_ideas"}
+{"text": "design feedback collection widget to gather qualitative user sentiment in-app", "label": "product_ideas"}
+{"text": "evaluate pivoting product focus from B2C consumers to high-paying B2B business teams", "label": "product_ideas"}
+{"text": "brainstorm self-serve product led growth PLG tactics for developer infrastructure", "label": "product_ideas"}
+{"text": "define minimum viable product scope: what is the single core killer feature", "label": "product_ideas"}
+{"text": "brainstorm product positioning tagline and headline for homepage redesign", "label": "product_ideas"}
+{"text": "analyze why early beta testers churn after first week and propose product remedies", "label": "product_ideas"}
+{"text": "brainstorm features for AI coding companion that current IDE plugins lack", "label": "product_ideas"}
+{"text": "evaluate building product as open core versus proprietary closed source SaaS", "label": "product_ideas"}
+{"text": "design user notification cadence that re-engages users without feeling spammy", "label": "product_ideas"}
+{"text": "brainstorm product extensions: browser extension versus command line CLI tool", "label": "product_ideas"}
+{"text": "define user story and product requirements document PRD for team workspace", "label": "product_ideas"}
+{"text": "brainstorm innovative UI paradigms for interacting with autonomous coding agents", "label": "product_ideas"}
+{"text": "create customer interview script to uncover unmet pain points in current workflow", "label": "product_ideas"}
+{"text": "evaluate pricing elasticity and willingness to pay among freelance developers", "label": "product_ideas"}
+{"text": "brainstorm integration ecosystem: which third-party tools should we connect with first", "label": "product_ideas"}
+{"text": "define product vision statement for where the platform will be in three years", "label": "product_ideas"}
+{"text": "brainstorm community-driven templates marketplace where users share workflow configs", "label": "product_ideas"}
+{"text": "literature review on state-of-the-art hallucination mitigation in large language models", "label": "research"}
+{"text": "summarize methodology and key findings of the seminal Attention Is All You Need paper", "label": "research"}
+{"text": "analyze empirical evaluation benchmarks for speculative decoding in LLM inference", "label": "research"}
+{"text": "compare theoretical computational complexity bounds of classical sorting algorithms", "label": "research"}
+{"text": "synthesize academic research papers on Byzantine fault tolerance in asynchronous networks", "label": "research"}
+{"text": "conduct comprehensive survey on retrieval-augmented generation RAG architectures", "label": "research"}
+{"text": "review published papers on formal verification of distributed protocols using TLA+", "label": "research"}
+{"text": "analyze experimental methodology and ablation studies in latest DeepSeek technical report", "label": "research"}
+{"text": "write academic abstract summarizing our novel cache replacement algorithm", "label": "research"}
+{"text": "compare algorithmic efficiency of different approximate nearest neighbor graph indexes", "label": "research"}
+{"text": "review academic literature on memory safety formal semantics in Rust borrow checker", "label": "research"}
+{"text": "investigate theoretical convergence guarantees of adaptive gradient optimization methods", "label": "research"}
+{"text": "summarize research breakthroughs in sparse mixture-of-experts MoE routing algorithms", "label": "research"}
+{"text": "conduct citation network analysis to identify foundational papers in neural architecture search", "label": "research"}
+{"text": "review ArXiv preprints on constitutional AI and automated red-teaming methodologies", "label": "research"}
+{"text": "analyze statistical significance of benchmark results across multiple evaluation runs", "label": "research"}
+{"text": "synthesize research papers exploring long-context recall and needle-in-a-haystack tests", "label": "research"}
+{"text": "compare theoretical latency bounds between multi-Paxos and Raft consensus protocols", "label": "research"}
+{"text": "review academic research on privacy-preserving federated learning and differential privacy", "label": "research"}
+{"text": "summarize methodology of human preference alignment using direct preference optimization DPO", "label": "research"}
+{"text": "conduct systematic literature review on cache-oblivious algorithms and data structures", "label": "research"}
+{"text": "analyze trade-offs between precision and recall in dense versus sparse vector retrieval papers", "label": "research"}
+{"text": "review peer-reviewed studies on developer productivity impacts of AI code assistants", "label": "research"}
+{"text": "summarize research on flash attention memory I/O tiling optimizations on modern GPUs", "label": "research"}
+{"text": "investigate theoretical limitations of transformer context windows under quadratic attention", "label": "research"}
+{"text": "review academic papers on automated test case generation using symbolic execution", "label": "research"}
+{"text": "synthesize survey on state machine replication in geo-distributed database architectures", "label": "research"}
+{"text": "analyze empirical scaling laws relating model compute, parameters, and dataset size", "label": "research"}
+{"text": "write literature review section on automated bug localization in large software repositories", "label": "research"}
+{"text": "review research on neural network pruning, quantization, and knowledge distillation", "label": "research"}
+{"text": "summarize academic papers on memory-efficient fine-tuning techniques like LoRA and QLoRA", "label": "research"}
+{"text": "investigate formal proof techniques for distributed consensus safety invariants", "label": "research"}
+{"text": "review ArXiv literature on multi-agent collaboration frameworks and communication topologies", "label": "research"}
+{"text": "synthesize comparative analysis of zero-shot reasoning benchmarks like GSM8K and MATH", "label": "research"}
+{"text": "conduct bibliographic search on hardware-software co-design for sparse matrix multiplication", "label": "research"}
+{"text": "hello there good morning how are you doing today", "label": "smalltalk"}
+{"text": "hi griffin what can you help me with", "label": "smalltalk"}
+{"text": "hey buddy tell me a funny tech joke to brighten my mood", "label": "smalltalk"}
+{"text": "who created you and what is your purpose", "label": "smalltalk"}
+{"text": "good evening griffin hope you had a productive day", "label": "smalltalk"}
+{"text": "thank you so much for your assistance, you are awesome", "label": "smalltalk"}
+{"text": "hello assistant, are you awake and ready to work", "label": "smalltalk"}
+{"text": "hey what do you think about the weather today", "label": "smalltalk"}
+{"text": "good night griffin, see you tomorrow morning", "label": "smalltalk"}
+{"text": "hi there, just wanted to say hello and check in", "label": "smalltalk"}
+{"text": "tell me an interesting fun fact about computers or programming", "label": "smalltalk"}
+{"text": "who are you and what are your main capabilities", "label": "smalltalk"}
+{"text": "hey griffin, how is your day going so far", "label": "smalltalk"}
+{"text": "thanks for the quick response, I appreciate it", "label": "smalltalk"}
+{"text": "hello! it is great to work with you today", "label": "smalltalk"}
+{"text": "what is your favorite programming language if you had to pick one", "label": "smalltalk"}
+{"text": "hey there! are you ready for a busy productive coding session", "label": "smalltalk"}
+{"text": "tell me a riddle to test my brain", "label": "smalltalk"}
+{"text": "hi griffin, thanks for always being available to help", "label": "smalltalk"}
+{"text": "good afternoon assistant, hope everything is running smoothly", "label": "smalltalk"}
+{"text": "hey, can you introduce yourself in one short sentence", "label": "smalltalk"}
+{"text": "you did an amazing job on that task, thank you", "label": "smalltalk"}
+{"text": "hello world! testing if you can hear me loud and clear", "label": "smalltalk"}
+{"text": "hi buddy, glad to have you as my AI pair programmer", "label": "smalltalk"}
+{"text": "tell me a quick motivational quote to get me inspired to code", "label": "smalltalk"}
+{"text": "hey! hope you are feeling energized today", "label": "smalltalk"}
+{"text": "good morning! let us get some great work done today", "label": "smalltalk"}
+{"text": "thank you griffin, that was exactly what I needed", "label": "smalltalk"}
+{"text": "hi assistant, how do you handle running so many tasks at once", "label": "smalltalk"}
+{"text": "hey there, what are you working on right now", "label": "smalltalk"}
+{"text": "just saying thank you for being a reliable coding assistant", "label": "smalltalk"}
+{"text": "hello friend, ready when you are", "label": "smalltalk"}
+{"text": "hey griffin, tell me something cool that happened in computer history", "label": "smalltalk"}
+{"text": "good job on completing that objective so quickly", "label": "smalltalk"}
+{"text": "hi there, wishing you a great day ahead", "label": "smalltalk"}
+{"text": "what were the key announcements and product releases from Google I/O this year", "label": "tech_intelligence"}
+{"text": "track recent venture capital funding rounds for generative AI infrastructure startups", "label": "tech_intelligence"}
+{"text": "analyze semiconductor industry dynamics: TSMC 2nm process node timeline and yields", "label": "tech_intelligence"}
+{"text": "what are the emerging trends in open source AI models: Llama, Mistral, and DeepSeek", "label": "tech_intelligence"}
+{"text": "compare enterprise cloud provider market share between AWS, Azure, and Google Cloud", "label": "tech_intelligence"}
+{"text": "summarize recent antitrust regulatory rulings impacting major technology giants", "label": "tech_intelligence"}
+{"text": "track acquisition rumors and mergers in the cybersecurity and observability space", "label": "tech_intelligence"}
+{"text": "analyze quarterly earnings reports and revenue growth of major public SaaS companies", "label": "tech_intelligence"}
+{"text": "what is the latest status of AI hardware accelerator chips competing with Nvidia GPUs", "label": "tech_intelligence"}
+{"text": "track developer adoption trends in JavaScript versus Rust according to latest surveys", "label": "tech_intelligence"}
+{"text": "analyze impact of European Union AI Act regulations on commercial software deployment", "label": "tech_intelligence"}
+{"text": "what are the key architectural innovations in latest frontier AI foundation models", "label": "tech_intelligence"}
+{"text": "track IPO pipeline for high-profile technology unicorns preparing to go public", "label": "tech_intelligence"}
+{"text": "analyze industry shift towards local on-device small language model SLM inference", "label": "tech_intelligence"}
+{"text": "what are tech venture capitalists currently saying about autonomous software agents", "label": "tech_intelligence"}
+{"text": "track enterprise adoption rates of GitHub Copilot and developer productivity gains", "label": "tech_intelligence"}
+{"text": "analyze patent filings in quantum computing hardware from IBM, Google, and IonQ", "label": "tech_intelligence"}
+{"text": "summarize recent executive leadership changes and CEO transitions at major tech firms", "label": "tech_intelligence"}
+{"text": "track memory semiconductor price cycles: HBM3e supply constraints and pricing forecasts", "label": "tech_intelligence"}
+{"text": "what are the major open source licensing controversies and transitions away from Apache 2.0", "label": "tech_intelligence"}
+{"text": "analyze growth of alternative database engines like DuckDB, ClickHouse, and SurrealDB", "label": "tech_intelligence"}
+{"text": "track sovereign AI infrastructure investments by national governments across the globe", "label": "tech_intelligence"}
+{"text": "what are the emerging technology standards in WebAssembly Wasm component model", "label": "tech_intelligence"}
+{"text": "analyze macroeconomic factors influencing tech sector layoffs and hiring freezes", "label": "tech_intelligence"}
+{"text": "summarize key takeaways from the latest State of AI report by Air Street Capital", "label": "tech_intelligence"}
+{"text": "track data center electricity demand surges driven by artificial intelligence training clusters", "label": "tech_intelligence"}
+{"text": "what are the leading startups building humanoid robots and embodied physical AI", "label": "tech_intelligence"}
+{"text": "analyze market competition between OpenAI, Anthropic, and Google DeepMind in frontier models", "label": "tech_intelligence"}
+{"text": "track open source ecosystem growth around vLLM, Ollama, and llama.cpp runtimes", "label": "tech_intelligence"}
+{"text": "what are the latest developments in RISC-V processor adoption across cloud data centers", "label": "tech_intelligence"}
+{"text": "analyze venture funding trends for developer tooling and observability platforms", "label": "tech_intelligence"}
+{"text": "track enterprise adoption of generative AI in financial services and healthcare sectors", "label": "tech_intelligence"}
+{"text": "what are the major cybersecurity breach patterns and zero-day exploits reported this month", "label": "tech_intelligence"}
+{"text": "analyze competitive landscape of serverless edge computing platforms: Cloudflare, Vercel, Fastly", "label": "tech_intelligence"}
+{"text": "summarize emerging developments in synthetic data generation for model pre-training", "label": "tech_intelligence"}
