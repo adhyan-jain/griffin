@@ -13,6 +13,7 @@ import (
 
 	"github.com/griffin/core/internal/domain"
 	"github.com/griffin/core/internal/hands/web"
+	"github.com/griffin/core/internal/policy"
 	"github.com/griffin/core/internal/repository"
 	"github.com/griffin/core/internal/scheduler"
 	"github.com/griffin/core/internal/service"
@@ -72,6 +73,8 @@ type Deps struct {
 	BrainLive func(ctx context.Context, userID uuid.UUID) bool
 	// More holds the second batch's services (tools_more.go).
 	More MoreDeps
+	// PermissionMemory manages auto-approval suggestions and rules.
+	PermissionMemory *policy.Memory
 }
 
 // decode reads tool arguments strictly: an unknown field is an error the model can correct.
@@ -120,6 +123,9 @@ func NewTools(d Deps) []*Tool {
 	}
 	if d.Approvals != nil {
 		ts = append(ts, listApprovals(d), decideApproval(d))
+	}
+	if d.PermissionMemory != nil {
+		ts = append(ts, acceptPermissionSuggestion(d))
 	}
 	if d.Search != nil {
 		ts = append(ts, webSearch(d))
@@ -764,6 +770,48 @@ func decideApproval(d Deps) *Tool {
 				return Output{}, fmt.Errorf("could not %s it: %w", verb, err)
 			}
 			return Output{Text: past + ": " + approvalName(target), Summary: past + ": " + truncate(approvalName(target), 120), Wake: *a.Approve}, nil
+		},
+	}
+}
+
+func acceptPermissionSuggestion(d Deps) *Tool {
+	return &Tool{
+		Name:        "accept_permission_suggestion",
+		Description: "Accept a suggested auto-approval rule for recurring unedited actions. rule_id is the suggested permission key (e.g. 'send|||gmail|domain:acme.com'). Only when the owner asks.",
+		Effect:      EffectInternal,
+		OwnerOnly:   true,
+		Schema:      obj(map[string]any{"rule_id": str("permission key / rule id of the suggestion to accept")}, "rule_id"),
+		Run: func(ctx context.Context, c *Call, raw json.RawMessage) (Output, error) {
+			var a struct {
+				RuleID string `json:"rule_id"`
+				Key    string `json:"key"`
+			}
+			if err := decode(raw, &a); err != nil {
+				return Output{}, err
+			}
+			ruleID := strings.TrimSpace(a.RuleID)
+			if ruleID == "" {
+				ruleID = strings.TrimSpace(a.Key)
+			}
+			if ruleID == "" {
+				return Output{}, errors.New("rule_id is required")
+			}
+			if d.PermissionMemory == nil {
+				return Output{}, errors.New("permission memory is not available")
+			}
+			rule, err := d.PermissionMemory.Accept(ctx, c.UserID, ruleID, string(c.Origin))
+			if err != nil {
+				return Output{}, fmt.Errorf("could not accept permission suggestion: %w", err)
+			}
+			scope := rule.Contact
+			if scope == "" {
+				scope = rule.Folder
+			}
+			desc := fmt.Sprintf("Accepted auto-approval rule: %s for %s", rule.Class, scope)
+			return Output{
+				Text:    desc,
+				Summary: desc,
+			}, nil
 		},
 	}
 }

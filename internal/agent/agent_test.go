@@ -9,6 +9,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/griffin/core/internal/domain"
+	"github.com/griffin/core/internal/policy"
 	"github.com/griffin/core/internal/provider/gemini"
 )
 
@@ -340,6 +341,179 @@ func TestExternalFromScheduledRunOnlyAsksThenRunsExactPayloadOnce(t *testing.T) 
 	e.reg.Decided(context.Background(), &domain.Approval{ActionType: "alumni_outreach"}, true)
 	if len(e.sent) != 1 {
 		t.Fatal("ran for a foreign approval")
+	}
+}
+
+type agentTestPolicyStore struct {
+	p policy.Policy
+}
+
+func (s *agentTestPolicyStore) Get(context.Context, uuid.UUID) (policy.Policy, error) {
+	return s.p, nil
+}
+func (s *agentTestPolicyStore) Put(_ context.Context, _ uuid.UUID, p policy.Policy) error {
+	s.p = p
+	return nil
+}
+
+type agentTestMemoryStore struct {
+	rows map[string]policy.MemoryRow
+}
+
+func (s *agentTestMemoryStore) Record(_ context.Context, userID uuid.UUID, key string, class policy.Class, d policy.DecisionType, at time.Time) (policy.MemoryRow, error) {
+	if s.rows == nil {
+		s.rows = map[string]policy.MemoryRow{}
+	}
+	row := s.rows[key]
+	row.UserID = userID
+	row.Key = key
+	row.Class = class
+	row.TimesApproved++
+	row.ConsecutiveUnedited++
+	row.LastDecisionAt = at
+	s.rows[key] = row
+	return row, nil
+}
+func (s *agentTestMemoryStore) ListSuggested(context.Context, uuid.UUID) ([]policy.MemoryRow, error) {
+	return nil, nil
+}
+func (s *agentTestMemoryStore) Get(_ context.Context, _ uuid.UUID, key string) (policy.MemoryRow, error) {
+	if r, ok := s.rows[key]; ok {
+		return r, nil
+	}
+	return policy.MemoryRow{}, domain.ErrNotFound
+}
+func (s *agentTestMemoryStore) SetState(_ context.Context, _ uuid.UUID, key, state string, rule *policy.Rule, until *time.Time) error {
+	if s.rows == nil {
+		s.rows = map[string]policy.MemoryRow{}
+	}
+	r := s.rows[key]
+	r.SuggestionState = state
+	r.AcceptedRule = rule
+	r.DismissedUntil = until
+	s.rows[key] = r
+	return nil
+}
+
+func TestExternalFromScheduledAutoApprovesUnderPermissionMemoryRule(t *testing.T) {
+	e := newEnv(t, call("send_test_message", map[string]any{"to": "alice@acme.com", "text": "hello"}), say("Sent."))
+
+	polStore := &agentTestPolicyStore{p: policy.DefaultPolicy()}
+	memStore := &agentTestMemoryStore{rows: map[string]policy.MemoryRow{}}
+	permMem := &policy.Memory{
+		Store:  memStore,
+		Policy: polStore,
+		Now:    func() time.Time { return e.now },
+	}
+
+	key := "send||||domain:acme.com"
+	for i := 0; i < 5; i++ {
+		_, _ = memStore.Record(context.Background(), e.user, key, policy.Send, policy.DecisionApproved, e.now)
+	}
+	_ = memStore.SetState(context.Background(), e.user, key, "suggested", nil, nil)
+	_, err := permMem.Accept(context.Background(), e.user, key, "owner")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	e.agent.PermissionMemory = permMem
+
+	res, err := e.runAs("send scheduled note", OriginScheduled)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Tool executed directly
+	if len(e.sent) != 1 {
+		t.Fatalf("expected 1 sent payload, got %d", len(e.sent))
+	}
+	// 2. No pending approval created
+	if len(e.apps.pending) != 0 {
+		t.Fatalf("expected 0 pending approvals, got %d", len(e.apps.pending))
+	}
+	// 3. Audit row recorded in approvals
+	if len(e.apps.autoApproved) != 1 {
+		t.Fatalf("expected 1 autoApproved audit row, got %d", len(e.apps.autoApproved))
+	}
+	if e.apps.autoApproved[0].DecisionReason == nil || !strings.HasPrefix(*e.apps.autoApproved[0].DecisionReason, "auto-rule:") {
+		t.Fatalf("expected auto-rule decision reason, got %v", e.apps.autoApproved[0].DecisionReason)
+	}
+	// 4. Action in result is not pending
+	if len(res.Actions) == 0 || res.Actions[0].Pending {
+		t.Fatalf("action should not be pending: %+v", res.Actions)
+	}
+}
+
+func TestAcceptPermissionSuggestionTool(t *testing.T) {
+	e := newEnv(t, call("accept_permission_suggestion", map[string]any{"rule_id": "send||||domain:acme.com"}), say("Accepted rule."))
+
+	polStore := &agentTestPolicyStore{p: policy.DefaultPolicy()}
+	memStore := &agentTestMemoryStore{rows: map[string]policy.MemoryRow{}}
+	permMem := &policy.Memory{
+		Store:  memStore,
+		Policy: polStore,
+		Now:    func() time.Time { return e.now },
+	}
+
+	key := "send||||domain:acme.com"
+	for i := 0; i < 5; i++ {
+		_, _ = memStore.Record(context.Background(), e.user, key, policy.Send, policy.DecisionApproved, e.now)
+	}
+	_ = memStore.SetState(context.Background(), e.user, key, "suggested", nil, nil)
+
+	// Recreate tools registry with PermissionMemory in Deps
+	deps := Deps{
+		Tasks:            e.tasks,
+		Routines:         e.routs,
+		Reminders:        e.rem,
+		Approvals:        e.apps,
+		PermissionMemory: permMem,
+		Search:           fakeSearch{},
+		Fetch:            fakeFetch{},
+		Store:            e.store,
+	}
+	reg, err := NewRegistry(NewTools(deps)...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.agent.Registry = reg
+	e.agent.PermissionMemory = permMem
+
+	// 1. Owner accepts suggestion
+	res, err := e.run("accept the suggestion for acme.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Actions) != 1 || res.Actions[0].Tool != "accept_permission_suggestion" {
+		t.Fatalf("expected accept_permission_suggestion action, got %+v", res.Actions)
+	}
+
+	// 2. Verify policy has rule
+	pol, err := polStore.Get(context.Background(), e.user)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, r := range pol.Rules {
+		if r.Contact == "domain:acme.com" && r.Mode == policy.Auto {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("expected accepted auto rule in policy, got %+v", pol.Rules)
+	}
+
+	// 3. Verify scheduled run cannot call owner-only tool
+	e2 := newEnv(t, call("accept_permission_suggestion", map[string]any{"rule_id": "send||||domain:acme.com"}), say("ok"))
+	e2.agent.Registry = reg
+	e2.agent.PermissionMemory = permMem
+	res2, err := e2.runAs("accept suggestion", OriginScheduled)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res2.Actions) != 0 {
+		t.Fatalf("expected 0 actions executed when owner-only tool is called from scheduled, got %d", len(res2.Actions))
 	}
 }
 

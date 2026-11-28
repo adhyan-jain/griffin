@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/griffin/core/internal/domain"
+	"github.com/griffin/core/internal/policy"
 	"github.com/griffin/core/internal/service"
 )
 
@@ -67,6 +68,7 @@ var routeTools = map[string]string{
 	"PUT /api/v1/aliases":                             "set_alias",
 	"DELETE /api/v1/aliases/{alias}":                  "remove_alias",
 	"GET /api/v1/permissions":                         "show_settings",
+	"POST /api/v1/permissions/suggestions/accept":     "accept_permission_suggestion",
 	"POST /api/v1/outreach/campaigns":                 "create_campaign",
 	"GET /api/v1/outreach/campaigns":                  "list_campaigns",
 	"PATCH /api/v1/outreach/campaigns/{id}":           "update_campaign",
@@ -130,10 +132,12 @@ var routeExcluded = map[string]string{
 	"POST /api/v1/notifications/ack":   "a device's own read cursor; the agent only reads",
 	"POST /api/v1/hosts":               "registering a device shows a secret token once: owner UI only",
 	// security and preferences the agent must not change itself
-	"PUT /api/v1/permissions":            "the permission policy: the agent must not widen its own permissions (it can read it)",
-	"PUT /api/v1/dsa/settings":           "a pure preference form on the DSA page",
-	"POST /api/v1/approvals/{id}/chat":   "model-assisted rewrite inside the Approvals UI (edit_approval edits the text)",
-	"POST /api/v1/approvals/{id}/revise": "model-assisted rewrite inside the Approvals UI (edit_approval edits the text)",
+	"PUT /api/v1/permissions":                      "the permission policy: the agent must not widen its own permissions (it can read it)",
+	"GET /api/v1/permissions/suggestions":          "suggestions banner for the approvals page",
+	"POST /api/v1/permissions/suggestions/dismiss": "dismiss button on the suggestions banner",
+	"PUT /api/v1/dsa/settings":                     "a pure preference form on the DSA page",
+	"POST /api/v1/approvals/{id}/chat":             "model-assisted rewrite inside the Approvals UI (edit_approval edits the text)",
+	"POST /api/v1/approvals/{id}/revise":           "model-assisted rewrite inside the Approvals UI (edit_approval edits the text)",
 	// background ingestion run by routines
 	"POST /api/v1/inbox/sync":    "the phone/laptop posts mail batches; routines run it",
 	"POST /api/v1/discovery/run": "a job-board sweep run by the scheduled discovery routine",
@@ -190,9 +194,10 @@ func fullDeps() Deps {
 		Tasks: &fakeTasks{}, Routines: &fakeRoutines{}, Reminders: &fakeReminders{}, Approvals: &fakeApprovals{},
 		Search: fakeSearch{}, Fetch: fakeFetch{}, Store: NewMemStore(),
 		Listings: &fakeListings{}, Trackers: &fakeTrackers{lists: map[string]string{}}, Vault: anyVault{},
-		CheckLink: func(context.Context, string) service.PostingState { return service.PostingMissing },
-		Jobs:      true,
-		PhoneLive: func(context.Context, uuid.UUID) bool { return true },
+		CheckLink:        func(context.Context, string) service.PostingState { return service.PostingMissing },
+		Jobs:             true,
+		PhoneLive:        func(context.Context, uuid.UUID) bool { return true },
+		PermissionMemory: &policy.Memory{},
 		More: MoreDeps{
 			People: anyPeople{}, Holder: anyHolder{}, Importer: anyImporter{}, VIT: anyVIT{}, Outreach: anyOutreach{}, Drafter: anyDrafter{},
 			Library: anyLibrary{}, Hosts: anyHosts{}, Profile: anyProfile{}, Aliases: anyAliases{}, Policy: anyPolicy{}, Notifications: anyNotes{},

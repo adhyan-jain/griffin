@@ -14,6 +14,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/griffin/core/internal/domain"
+	"github.com/griffin/core/internal/policy"
 	"github.com/griffin/core/internal/repository"
 	"github.com/griffin/core/internal/scheduler"
 )
@@ -52,6 +53,13 @@ type TaskEngine struct {
 	onAgentJobComplete func(ctx context.Context, task *domain.Task, output json.RawMessage) error
 	// onAgentJobFail posts the failed job notice to the origin chat.
 	onAgentJobFail func(ctx context.Context, task *domain.Task, reason string) error
+	// permissionMemory records approval decisions and suggests auto-approve rules.
+	permissionMemory *policy.Memory
+}
+
+// SetPermissionMemory sets the permission memory manager for learning approval patterns.
+func (e *TaskEngine) SetPermissionMemory(m *policy.Memory) {
+	e.permissionMemory = m
 }
 
 // OnPackageDecided sets what happens when the owner decides on an application package.
@@ -795,6 +803,17 @@ func (e *TaskEngine) RespondApproval(ctx context.Context, approvalID uuid.UUID, 
 		e.onActionDecided(ctx, app, approved)
 	}
 
+	if e.permissionMemory != nil {
+		edited := false
+		var p map[string]any
+		if json.Unmarshal(app.ActionPayload, &p) == nil && p != nil {
+			if b, ok := p["edited"].(bool); ok && b {
+				edited = true
+			}
+		}
+		e.permissionMemory.OnDecided(ctx, app, approved, edited)
+	}
+
 	eventType := "STATUS_CHANGE"
 	msg := fmt.Sprintf("Approval granted by user: %s", reason)
 	if !approved {
@@ -966,6 +985,41 @@ func (e *TaskEngine) HoldAgentAction(ctx context.Context, userID uuid.UUID, acti
 	}
 	if err := e.RequestApproval(ctx, task.ID, approval); err != nil {
 		_ = e.taskRepo.CancelTask(ctx, task.ID, "the approval could not be requested")
+		return nil, err
+	}
+	return approval, nil
+}
+
+// RecordAutoApprovedAction writes an audit row for an action auto-approved under an accepted permission rule.
+func (e *TaskEngine) RecordAutoApprovedAction(ctx context.Context, userID uuid.UUID, actionType, summary string, payload []byte, ruleID string) (*domain.Approval, error) {
+	title := "AUTO-APPROVED - " + strings.TrimSpace(summary)
+	if r := []rune(title); len(r) > 100 {
+		title = string(r[:100])
+	}
+	taskPayload, _ := json.Marshal(map[string]any{domain.ToolModeKey: domain.ToolNone})
+	task, err := e.CreateTask(ctx, &domain.Task{
+		ID: uuid.New(), UserID: userID, Title: title, ManagerDomain: "JJ", Status: domain.TaskStatusCompleted,
+		Goal:         "Auto-approved action under rule: " + ruleID,
+		InputPayload: taskPayload, MaxRetries: 0,
+	}, nil)
+	if err != nil {
+		return nil, err
+	}
+	reason := "auto-rule:" + ruleID
+	now := time.Now().UTC()
+	approval := &domain.Approval{
+		ID:             uuid.New(),
+		UserID:         userID,
+		TaskID:         task.ID,
+		ActionType:     actionType,
+		RiskLevel:      domain.ApprovalRiskMedium,
+		Summary:        summary,
+		ActionPayload:  payload,
+		Status:         domain.ApprovalStatusApproved,
+		DecisionReason: &reason,
+		DecidedAt:      &now,
+	}
+	if err := e.approvalRepo.CreateApproval(ctx, approval); err != nil {
 		return nil, err
 	}
 	return approval, nil

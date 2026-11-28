@@ -30,6 +30,7 @@ import (
 	alumniplaybook "github.com/griffin/core/internal/playbooks/alumni"
 	companiesplaybook "github.com/griffin/core/internal/playbooks/companies"
 	"github.com/griffin/core/internal/playbooks/internships"
+	"github.com/griffin/core/internal/policy"
 	"github.com/griffin/core/internal/provider/antigravity"
 	"github.com/griffin/core/internal/provider/claudecli"
 	"github.com/griffin/core/internal/provider/router"
@@ -549,51 +550,61 @@ func main() {
 		Trackers: service.NewCodeLists(service.CodeListsDeps{Store: storageService, Tasks: taskRepo, Engine: engine, Logger: logger,
 			GitHubLogin: cfg.GitHubLogin, CommunityReplies: communityReplier(cfg), Listings: listingRepo, Assess: assessRoutine,
 			Prep: prepRoutine, Reminders: reminders, Research: researchRunner(researchEngine), People: peopleRepo})}
-	chatAgent := buildChatAgent(cfg, repoDB, engine, approvalRepo, repository.NewPostgresScheduleRepository(repoDB), reminders, ownerProfiles, storageService, listingRepo, chatExtras{Research: researchEngine, ResearchRepo: researchRepo, Briefer: briefer, Dsa: dsaCoach})
+	permissionMemoryRepo := repository.NewPostgresPermissionMemoryRepository(repoDB)
+	policySvc := service.NewPolicyService(policyRepo)
+	permissionMemory := &policy.Memory{
+		Store:  permissionMemoryRepo,
+		Policy: &service.PolicyMemoryAdapter{Service: policySvc},
+	}
+	engine.SetPermissionMemory(permissionMemory)
+
+	chatAgent := buildChatAgent(cfg, repoDB, engine, approvalRepo, repository.NewPostgresScheduleRepository(repoDB), reminders, ownerProfiles, storageService, listingRepo, chatExtras{Research: researchEngine, ResearchRepo: researchRepo, Briefer: briefer, Dsa: dsaCoach}, permissionMemory)
 	var server *api.Server
 	if runAPI {
 		// 10. HTTP API Server
 		server = api.NewServer(api.ServerDependencies{
-			Config:           cfg,
-			Logger:           logger,
-			DB:               db,
-			Engine:           engine,
-			TaskRepo:         taskRepo,
-			ApprovalRepo:     approvalRepo,
-			AgentRepo:        agentRepo,
-			ScheduleRepo:     repository.NewPostgresScheduleRepository(repoDB),
-			Agent:            chatAgent,
-			ArtifactRepo:     artifactRepo,
-			StorageService:   storageService,
-			WorkerDefRepo:    workerDefRepo,
-			OrchRepo:         orchRepo,
-			Orchestrator:     jjOrchestrator,
-			Factory:          agentFactory,
-			ManagerRegistry:  mgrReg,
-			Wakeup:           wakeupCtrl,
-			HostRepo:         hostRepo,
-			PolicyRepo:       policyRepo,
-			ProfileRepo:      profileRepo,
-			AliasRepo:        aliasRepo,
-			NotificationRepo: notificationRepo,
-			Reminders:        reminders,
-			ListingRepo:      listingRepo,
-			Assess:           assessRoutine,
-			Prep:             prepRoutine,
-			GitHubLogin:      cfg.GitHubLogin,
-			CommunityReplies: communityReplier(cfg),
-			OutreachRepo:     outreachRepo,
-			ReportRepo:       repository.NewReportRepository(repoDB),
-			Dsa:              dsaCoach,
-			Calls:            callsHandler,
-			Briefer:          briefer,
-			InboundEventRepo: inboundRepo,
-			InboundTriage:    triage,
-			InboxRepo:        inboxRepo,
-			GmailSyncer:      gmailSyncer,
-			DiscoveryRepo:    discoveryRepo,
-			JobDiscovery:     jobDiscovery,
-			TTS:              ttsService,
+			Config:               cfg,
+			Logger:               logger,
+			DB:                   db,
+			Engine:               engine,
+			TaskRepo:             taskRepo,
+			ApprovalRepo:         approvalRepo,
+			AgentRepo:            agentRepo,
+			ScheduleRepo:         repository.NewPostgresScheduleRepository(repoDB),
+			Agent:                chatAgent,
+			ArtifactRepo:         artifactRepo,
+			StorageService:       storageService,
+			WorkerDefRepo:        workerDefRepo,
+			OrchRepo:             orchRepo,
+			Orchestrator:         jjOrchestrator,
+			Factory:              agentFactory,
+			ManagerRegistry:      mgrReg,
+			Wakeup:               wakeupCtrl,
+			HostRepo:             hostRepo,
+			PolicyRepo:           policyRepo,
+			PermissionMemory:     permissionMemory,
+			PermissionMemoryRepo: permissionMemoryRepo,
+			ProfileRepo:          profileRepo,
+			AliasRepo:            aliasRepo,
+			NotificationRepo:     notificationRepo,
+			Reminders:            reminders,
+			ListingRepo:          listingRepo,
+			Assess:               assessRoutine,
+			Prep:                 prepRoutine,
+			GitHubLogin:          cfg.GitHubLogin,
+			CommunityReplies:     communityReplier(cfg),
+			OutreachRepo:         outreachRepo,
+			ReportRepo:           repository.NewReportRepository(repoDB),
+			Dsa:                  dsaCoach,
+			Calls:                callsHandler,
+			Briefer:              briefer,
+			InboundEventRepo:     inboundRepo,
+			InboundTriage:        triage,
+			InboxRepo:            inboxRepo,
+			GmailSyncer:          gmailSyncer,
+			DiscoveryRepo:        discoveryRepo,
+			JobDiscovery:         jobDiscovery,
+			TTS:                  ttsService,
 			ProactiveOps: []handlers.ProactiveOp{
 				// Due reminders, then the due tasks plain code can finish, run first so the tick's runnable count
 				// (and so the EC2 wake) only sees what is left for a model or a device.

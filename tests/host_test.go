@@ -15,6 +15,7 @@ import (
 
 	"github.com/griffin/core/internal/api"
 	"github.com/griffin/core/internal/domain"
+	"github.com/griffin/core/internal/policy"
 	"github.com/griffin/core/internal/repository"
 	"github.com/griffin/core/internal/service"
 )
@@ -34,12 +35,23 @@ func setupHostEnv(t *testing.T) *hostEnv {
 	env.Config.HostsEnabled = true
 
 	hostRepo := repository.NewPostgresHostRepository(env.DB.Pool)
+	policyRepo := repository.NewPostgresPolicyRepository(env.DB.Pool)
+	permMemRepo := repository.NewPostgresPermissionMemoryRepository(env.DB.Pool)
+	policySvc := service.NewPolicyService(policyRepo)
+	permMem := &policy.Memory{
+		Store:  permMemRepo,
+		Policy: &service.PolicyMemoryAdapter{Service: policySvc},
+	}
+	env.Engine.SetPermissionMemory(permMem)
+
 	server := api.NewServer(api.ServerDependencies{
 		Config: env.Config, DB: env.DB, Engine: env.Engine, TaskRepo: env.TaskRepo,
 		ApprovalRepo: env.ApprovalRepo, AgentRepo: env.AgentRepo, ArtifactRepo: env.ArtifactRepo,
 		StorageService: env.StorageService, WorkerDefRepo: env.WorkerDefRepo, OrchRepo: env.OrchRepo,
 		Orchestrator: env.Orchestrator, Factory: env.AgentFactory, ManagerRegistry: env.ManagerReg,
-		HostRepo: hostRepo, PolicyRepo: repository.NewPostgresPolicyRepository(env.DB.Pool),
+		HostRepo: hostRepo, PolicyRepo: policyRepo,
+		PermissionMemory:     permMem,
+		PermissionMemoryRepo: permMemRepo,
 	})
 	ts := httptest.NewServer(server.Handler())
 	t.Cleanup(ts.Close)

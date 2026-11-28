@@ -16,6 +16,7 @@ import (
 	"github.com/griffin/core/internal/config"
 	"github.com/griffin/core/internal/database"
 	"github.com/griffin/core/internal/manager"
+	"github.com/griffin/core/internal/policy"
 	"github.com/griffin/core/internal/repository"
 	"github.com/griffin/core/internal/research"
 	"github.com/griffin/core/internal/runner"
@@ -46,6 +47,10 @@ type ServerDependencies struct {
 	HostRepo repository.HostRepository
 	// PolicyRepo stores the owner's permission policy; used with HostRepo.
 	PolicyRepo repository.PolicyRepository
+	// PermissionMemory tracks decisions and suggests auto-approvals.
+	PermissionMemory *policy.Memory
+	// PermissionMemoryRepo stores permission memory rows.
+	PermissionMemoryRepo policy.MemoryStore
 	// DeviceDecider chooses the next screen step for a phone; nil means phone device-use is unavailable.
 	DeviceDecider browser.Decider
 	// OutreachDrafter writes first drafts for people found by a campaign; nil means drafting is unavailable.
@@ -506,9 +511,12 @@ func NewServer(deps ServerDependencies) *Server {
 		}
 
 		if policySvc != nil {
-			permHandler := handlers.NewPermissionsHandler(policySvc)
+			permHandler := handlers.NewPermissionsHandler(policySvc, deps.PermissionMemory)
 			mux.Handle("GET /api/v1/permissions", userAuth(http.HandlerFunc(permHandler.Get)))
 			mux.Handle("PUT /api/v1/permissions", userAuth(http.HandlerFunc(permHandler.Put)))
+			mux.Handle("GET /api/v1/permissions/suggestions", userAuth(http.HandlerFunc(permHandler.ListSuggestions)))
+			mux.Handle("POST /api/v1/permissions/suggestions/accept", userAuth(http.HandlerFunc(permHandler.AcceptSuggestion)))
+			mux.Handle("POST /api/v1/permissions/suggestions/dismiss", userAuth(http.HandlerFunc(permHandler.DismissSuggestion)))
 			mux.Handle("GET /api/v1/host/policy", middleware.AuthenticateHost(hostSvc)(http.HandlerFunc(permHandler.HostGet)))
 		}
 

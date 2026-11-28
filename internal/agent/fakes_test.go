@@ -119,9 +119,10 @@ func (f *fakeReminders) Create(_ context.Context, u uuid.UUID, what string, at t
 }
 
 type fakeApprovals struct {
-	pending  []*domain.Approval
-	decided  map[uuid.UUID]bool
-	holdKind []string
+	pending      []*domain.Approval
+	autoApproved []*domain.Approval
+	decided      map[uuid.UUID]bool
+	holdKind     []string
 }
 
 func (f *fakeApprovals) ListApprovals(context.Context, uuid.UUID, *domain.ApprovalStatus) ([]*domain.Approval, error) {
@@ -138,6 +139,14 @@ func (f *fakeApprovals) HoldAgentAction(_ context.Context, user uuid.UUID, kind,
 	f.holdKind = append(f.holdKind, kind)
 	a := &domain.Approval{ID: uuid.New(), UserID: user, TaskID: uuid.New(), ActionType: kind, Summary: summary, ActionPayload: payload, Status: domain.ApprovalStatusPending}
 	f.pending = append(f.pending, a)
+	return a, nil
+}
+func (f *fakeApprovals) RecordAutoApprovedAction(_ context.Context, user uuid.UUID, kind, summary string, payload []byte, ruleID string) (*domain.Approval, error) {
+	f.holdKind = append(f.holdKind, kind)
+	reason := "auto-rule:" + ruleID
+	now := time.Now().UTC()
+	a := &domain.Approval{ID: uuid.New(), UserID: user, TaskID: uuid.New(), ActionType: kind, Summary: summary, ActionPayload: payload, Status: domain.ApprovalStatusApproved, DecisionReason: &reason, DecidedAt: &now}
+	f.autoApproved = append(f.autoApproved, a)
 	return a, nil
 }
 

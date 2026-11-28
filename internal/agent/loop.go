@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/griffin/core/internal/policy"
 	"github.com/griffin/core/internal/provider/gemini"
 	"github.com/griffin/core/internal/system1"
 )
@@ -55,6 +56,8 @@ type Agent struct {
 	Registry *Registry
 	// Approvals holds an external action for the owner when the run is scheduled.
 	Approvals ApprovalHolder
+	// PermissionMemory checks learned rules for auto-approving scheduled runs.
+	PermissionMemory *policy.Memory
 	// Profile returns the owner's profile text for the context; may be nil.
 	Profile func(ctx context.Context, userID uuid.UUID) string
 	// Summarize folds older turns into the conversation summary; nil keeps no summary.
@@ -340,9 +343,28 @@ func (a *Agent) executeExternal(ctx context.Context, rs *run, t *Tool, raw json.
 		return fail(err.Error())
 	}
 	rs.evidence.WriteString(summary + " " + string(payload) + "\n")
-	// A tool that runs commands is held for approval, even for the owner, once untrusted text has been read this turn,
-	// or if the safety gate held it.
-	if rs.call.Origin == OriginOwnerChat && !(t.HoldAfterUntrusted && rs.sawUntrusted) && !forceHold {
+
+	var autoApproved bool
+	var autoRuleID string
+	if rs.call.Origin == OriginScheduled && a.PermissionMemory != nil {
+		class, act, recipient, ok := parsePayloadTarget(t.Name, payload)
+		if ok {
+			scope, sok := policy.ScopeOf(class, recipient)
+			if sok {
+				ruleID, covered, err := a.PermissionMemory.AutoApproves(ctx, rs.call.UserID, act, scope)
+				if err == nil && covered {
+					autoApproved = true
+					autoRuleID = ruleID
+				}
+			}
+		}
+	}
+
+	canExecuteDirectly := (rs.call.Origin == OriginOwnerChat && !(t.HoldAfterUntrusted && rs.sawUntrusted) && !forceHold) || (autoApproved && !forceHold)
+	if canExecuteDirectly {
+		if autoApproved && a.Approvals != nil {
+			_, _ = a.Approvals.RecordAutoApprovedAction(ctx, rs.call.UserID, t.Name, summary, payload, autoRuleID)
+		}
 		done, err := t.Exec(ctx, rs.call.UserID, payload)
 		if err != nil {
 			return fail("it was not done: " + err.Error())
@@ -362,6 +384,68 @@ func (a *Agent) executeExternal(ctx context.Context, rs *run, t *Tool, raw json.
 	rs.evidence.WriteString(msg + "\n")
 	rs.actions = append(rs.actions, Action{ID: uuid.NewString(), Tool: t.Name, Effect: EffectExternal, Summary: msg, Pending: true})
 	return map[string]any{"result": msg + ". Nothing has been sent yet."}
+}
+
+func parsePayloadTarget(toolName string, payload json.RawMessage) (policy.Class, policy.Action, string, bool) {
+	var m map[string]any
+	if json.Unmarshal(payload, &m) != nil || m == nil {
+		return "", policy.Action{}, "", false
+	}
+	class := policy.Send
+	if strings.Contains(strings.ToLower(toolName), "draft") {
+		class = policy.Draft
+	}
+	var (
+		app, channel, device, capability, recipient string
+	)
+	for k, v := range m {
+		val, _ := v.(string)
+		if val == "" {
+			continue
+		}
+		switch strings.ToLower(k) {
+		case "contact", "recipient", "to", "target":
+			if recipient == "" {
+				recipient = val
+			}
+		case "app":
+			if app == "" {
+				app = val
+			}
+		case "channel":
+			if channel == "" {
+				channel = val
+			}
+		case "device":
+			if device == "" {
+				device = val
+			}
+		case "capability":
+			if capability == "" {
+				capability = val
+			}
+		case "command":
+			if recipient == "" {
+				recipient = "cmd:" + val
+			}
+		case "path":
+			if recipient == "" {
+				recipient = "dir:" + val
+			}
+		}
+	}
+	if channel != "" {
+		app = channel
+	}
+	if recipient == "" {
+		return "", policy.Action{}, "", false
+	}
+	return class, policy.Action{
+		Class:      class,
+		Device:     device,
+		Capability: capability,
+		App:        app,
+	}, recipient, true
 }
 
 func wrapUntrusted(s string) string {

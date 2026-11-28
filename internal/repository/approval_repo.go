@@ -202,6 +202,7 @@ func (r *PostgresApprovalRepository) EditPendingApproval(ctx context.Context, id
 	}
 	payload["text"] = act.Text
 	payload["digest"] = act.Digest()
+	payload["edited"] = true
 	newPayload, err := json.Marshal(payload)
 	if err != nil {
 		return nil, err

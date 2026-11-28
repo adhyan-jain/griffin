@@ -13,6 +13,7 @@ import (
 	"github.com/griffin/core/internal/database"
 	"github.com/griffin/core/internal/domain"
 	"github.com/griffin/core/internal/hands/web"
+	"github.com/griffin/core/internal/policy"
 	"github.com/griffin/core/internal/provider/gemini"
 	"github.com/griffin/core/internal/repository"
 	"github.com/griffin/core/internal/service"
@@ -22,15 +23,16 @@ import (
 // buildChatAgent makes JJ's tool-using chat agent, or returns nil (the old chat path stays) when no Gemini key is set.
 // External agent actions run from the engine's approval hook, so they execute only what the owner approved.
 func buildChatAgent(cfg *config.Config, repoDB database.Querier, engine *service.TaskEngine, approvalRepo repository.ApprovalRepository,
-	schedules repository.ScheduleRepository, reminders *service.Reminders, profiles *repository.OwnerProfileRepository, store *storage.StorageService, listings *repository.OpportunityRepository, extras chatExtras) handlers.ChatAgent {
+	schedules repository.ScheduleRepository, reminders *service.Reminders, profiles *repository.OwnerProfileRepository, store *storage.StorageService, listings *repository.OpportunityRepository, extras chatExtras, permMemory *policy.Memory) handlers.ChatAgent {
 	if strings.TrimSpace(cfg.GeminiAPIKey) == "" {
 		return nil
 	}
 	pg := agent.NewPGStore(repoDB)
 	deps := agent.Deps{
 		Tasks: engine, Routines: schedules, Reminders: reminders,
-		Approvals: chatApprovals{approvalRepo, engine},
-		Search:    web.SearcherFromEnv(), Fetch: web.NewFetcher(web.FetcherConfig{}), Store: pg,
+		Approvals:        chatApprovals{approvalRepo, engine},
+		PermissionMemory: permMemory,
+		Search:           web.SearcherFromEnv(), Fetch: web.NewFetcher(web.FetcherConfig{}), Store: pg,
 		CheckLink: func(ctx context.Context, link string) service.PostingState {
 			return service.CheckPosting(ctx, nil, link)
 		},
@@ -76,6 +78,7 @@ func buildChatAgent(cfg *config.Config, repoDB database.Querier, engine *service
 	summariser := &gemini.Client{APIKey: cfg.GeminiAPIKey, Model: gemini.DefaultModel, MaxOutputTokens: 400}
 	return &agent.Agent{
 		Model: agent.GeminiModel{Client: model}, Store: pg, Registry: tools, Approvals: engine,
+		PermissionMemory: permMemory,
 		Profile: func(ctx context.Context, user uuid.UUID) string {
 			p, err := owner.Latest(ctx, user)
 			if err != nil || p == nil {

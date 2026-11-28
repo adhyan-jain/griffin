@@ -79,3 +79,35 @@ func (s *PolicyService) Put(ctx context.Context, userID uuid.UUID, p policy.Poli
 	}
 	return &PolicyView{Policy: p, Version: v}, nil
 }
+
+// GetPolicy returns the policy as a policy.Policy value, satisfying policy.PolicyStore.
+func (s *PolicyService) GetPolicy(ctx context.Context, userID uuid.UUID) (policy.Policy, error) {
+	v, err := s.Get(ctx, userID)
+	if err != nil {
+		return policy.Policy{}, err
+	}
+	return v.Policy, nil
+}
+
+// PutPolicy stores the policy, satisfying policy.PolicyStore.
+func (s *PolicyService) PutPolicy(ctx context.Context, userID uuid.UUID, p policy.Policy) error {
+	v, err := s.Get(ctx, userID)
+	if err != nil {
+		return err
+	}
+	_, err = s.Put(ctx, userID, p, v.Version)
+	return err
+}
+
+// PolicyMemoryAdapter adapts PolicyService to policy.PolicyStore.
+type PolicyMemoryAdapter struct {
+	Service *PolicyService
+}
+
+func (a *PolicyMemoryAdapter) Get(ctx context.Context, userID uuid.UUID) (policy.Policy, error) {
+	return a.Service.GetPolicy(ctx, userID)
+}
+
+func (a *PolicyMemoryAdapter) Put(ctx context.Context, userID uuid.UUID, p policy.Policy) error {
+	return a.Service.PutPolicy(ctx, userID, p)
+}

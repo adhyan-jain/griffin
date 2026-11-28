@@ -15,6 +15,7 @@ import (
 // ApprovalHolder puts an exact payload on the owner's Approvals page. The engine implements it.
 type ApprovalHolder interface {
 	HoldAgentAction(ctx context.Context, userID uuid.UUID, actionType, summary string, payload []byte) (*domain.Approval, error)
+	RecordAutoApprovedAction(ctx context.Context, userID uuid.UUID, actionType, summary string, payload []byte, ruleID string) (*domain.Approval, error)
 }
 
 // Registry is the set of typed tools.
