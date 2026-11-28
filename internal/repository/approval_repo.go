@@ -192,22 +192,66 @@ func (r *PostgresApprovalRepository) EditPendingApproval(ctx context.Context, id
 	if err := tx.QueryRow(ctx, `SELECT input_payload FROM tasks WHERE id = $1`, a.TaskID).Scan(&input); err != nil {
 		return nil, fmt.Errorf("read task payload: %w", err)
 	}
-	newInput, act, err := domain.WithEditedText(input, text)
-	if err != nil {
-		return nil, err
+	var newInput json.RawMessage
+	var actionType, summary string
+	var newPayload []byte
+
+	emailAct, _ := domain.ParseEmailAction(input)
+	if emailAct == nil {
+		emailAct, _ = domain.ParseEmailAction(a.ActionPayload)
 	}
-	var payload map[string]any
-	if err := json.Unmarshal(a.ActionPayload, &payload); err != nil || payload == nil {
-		payload = map[string]any{}
+	if emailAct != nil {
+		emailAct.Body = text
+		if err := emailAct.Validate(); err != nil {
+			return nil, err
+		}
+		var outer map[string]json.RawMessage
+		if err := json.Unmarshal(input, &outer); err != nil {
+			outer = map[string]json.RawMessage{}
+		}
+		marshaled, err := json.Marshal(emailAct)
+		if err != nil {
+			return nil, err
+		}
+		outer[domain.EmailActionKey] = marshaled
+		newInput, _ = json.Marshal(outer)
+
+		var payload map[string]any
+		if err := json.Unmarshal(a.ActionPayload, &payload); err != nil || payload == nil {
+			payload = map[string]any{}
+		}
+		payload["text"] = text
+		payload["body"] = text
+		payload["digest"] = emailAct.Digest()
+		payload["edited"] = true
+		newPayload, err = json.Marshal(payload)
+		if err != nil {
+			return nil, err
+		}
+		actionType = emailAct.ApprovalActionType()
+		summary = emailAct.Summary()
+	} else {
+		var act *domain.MessagingAction
+		var err error
+		newInput, act, err = domain.WithEditedText(input, text)
+		if err != nil {
+			return nil, err
+		}
+		var payload map[string]any
+		if err := json.Unmarshal(a.ActionPayload, &payload); err != nil || payload == nil {
+			payload = map[string]any{}
+		}
+		payload["text"] = act.Text
+		payload["digest"] = act.Digest()
+		payload["edited"] = true
+		newPayload, err = json.Marshal(payload)
+		if err != nil {
+			return nil, err
+		}
+		actionType = act.ApprovalActionType()
+		summary = act.Summary()
 	}
-	payload["text"] = act.Text
-	payload["digest"] = act.Digest()
-	payload["edited"] = true
-	newPayload, err := json.Marshal(payload)
-	if err != nil {
-		return nil, err
-	}
-	a.ActionType, a.Summary, a.ActionPayload = act.ApprovalActionType(), act.Summary(), newPayload
+	a.ActionType, a.Summary, a.ActionPayload = actionType, summary, newPayload
 
 	now := time.Now().UTC()
 	if _, err := tx.Exec(ctx, `UPDATE tasks SET input_payload = $1, updated_at = $2 WHERE id = $3`, newInput, now, a.TaskID); err != nil {

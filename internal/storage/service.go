@@ -69,6 +69,19 @@ func (s *StorageService) Bucket() string {
 	return s.bucket
 }
 
+// Download reads raw bytes from bucket and key, satisfying service.StorageDownloader.
+func (s *StorageService) Download(ctx context.Context, bucket, key string) ([]byte, error) {
+	if s == nil || s.provider == nil {
+		return nil, errors.New("storage provider not configured")
+	}
+	out, err := s.provider.Download(ctx, DownloadInput{Bucket: bucket, Key: key})
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = out.Body.Close() }()
+	return io.ReadAll(out.Body)
+}
+
 // UserKeyPrefix is the mandatory S3 key prefix owned by a single user. Every object the API
 // writes lives under it, and every read/presign/delete re-checks it, so a database row can never
 // be used to reach another tenant's object.

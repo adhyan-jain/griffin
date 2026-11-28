@@ -14,6 +14,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/griffin/core/internal/domain"
+	"github.com/griffin/core/internal/mailer"
 	"github.com/griffin/core/internal/repository"
 	"github.com/griffin/core/internal/service"
 )
@@ -35,6 +36,7 @@ type PeopleAPI interface {
 // AlumniHolder puts an outreach draft on the Approvals page; approving it sends nothing (*service.TaskEngine).
 type AlumniHolder interface {
 	HoldAlumniOutreach(ctx context.Context, userID uuid.UUID, name string, payload json.RawMessage) (*domain.Approval, error)
+	HoldAgentAction(ctx context.Context, userID uuid.UUID, actionType, summary string, payload []byte) (*domain.Approval, error)
 }
 
 // AlumniImporter imports the Alumni tracker list into person records (*service.AlumniPeople).
@@ -172,6 +174,22 @@ type ApprovalEditor interface {
 	EditApproval(ctx context.Context, approvalID, userID uuid.UUID, text string) (*domain.Approval, error)
 }
 
+// EmailSender sends emails with attachments (*mailer.Mailer satisfies it).
+type EmailSender interface {
+	SendWithAttachments(ctx context.Context, to, subject, body string, atts []mailer.Attachment) (*mailer.MailReceipt, error)
+}
+
+// AttachmentResolverAPI resolves attachment references (*service.AttachmentResolver satisfies it).
+type AttachmentResolverAPI interface {
+	Resolve(ctx context.Context, userID uuid.UUID, ref domain.AttachmentRef) (mailer.Attachment, error)
+	ResolveAll(ctx context.Context, userID uuid.UUID, refs []domain.AttachmentRef) ([]mailer.Attachment, error)
+}
+
+// ActionHolder holds agent actions for approval (*service.TaskEngine satisfies it).
+type ActionHolder interface {
+	HoldAgentAction(ctx context.Context, userID uuid.UUID, actionType, summary string, payload []byte) (*domain.Approval, error)
+}
+
 // MoreDeps are the services the second batch wraps. A nil dependency leaves its tools out.
 type MoreDeps struct {
 	People     PeopleAPI
@@ -199,6 +217,11 @@ type MoreDeps struct {
 	DSA           DsaAPI
 	Brief         BriefAPI
 	ApprovalEdit  ApprovalEditor
+
+	// Mailer and AttachmentResolver support send_email and draft_email tools.
+	Mailer             EmailSender
+	AttachmentResolver AttachmentResolverAPI
+	ActionHolder       ActionHolder
 
 	// Read-only pages: each returns the rows its page shows.
 	Assessments    func(ctx context.Context, userID uuid.UUID) ([]*domain.AssessmentRecord, error)
@@ -286,6 +309,7 @@ func newMoreTools(d Deps) []*Tool {
 	if m.SourceHealth != nil {
 		ts = append(ts, sourcesHealth(m))
 	}
+	ts = append(ts, sendEmailTool(m), draftEmailTool(m))
 	return ts
 }
 

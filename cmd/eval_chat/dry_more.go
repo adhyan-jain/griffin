@@ -74,6 +74,10 @@ func (h dryHolder) HoldAlumniOutreach(context.Context, uuid.UUID, string, json.R
 	return &domain.Approval{ID: uuid.New(), UserID: h.user}, nil
 }
 
+func (h dryHolder) HoldAgentAction(_ context.Context, u uuid.UUID, actionType, summary string, payload []byte) (*domain.Approval, error) {
+	return &domain.Approval{ID: uuid.New(), UserID: u, ActionType: actionType, Summary: summary, ActionPayload: payload}, nil
+}
+
 type dryImporter struct{}
 
 func (dryImporter) Import(context.Context, uuid.UUID) (repository.ImportResult, error) {

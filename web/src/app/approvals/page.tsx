@@ -3,9 +3,9 @@
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { usePolling } from "@/lib/use-polling";
-import { Check, CheckCheck, CheckSquare, Copy, ExternalLink, FileText, HelpCircle, Keyboard, Loader2, MessageSquareDiff, Pencil, ShieldCheck, Sparkles, Square, X } from "lucide-react";
+import { Check, CheckCheck, CheckSquare, Copy, ExternalLink, FileText, HelpCircle, Keyboard, Loader2, Mail, MessageSquareDiff, Paperclip, Pencil, ShieldCheck, Sparkles, Square, X } from "lucide-react";
 import { toast } from "sonner";
-import { api, type Approval, type PermissionSuggestion } from "@/lib/api";
+import { api, type Approval, type AttachmentMeta, type PermissionSuggestion } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -23,6 +23,7 @@ interface ReferralDraftInfo {
   contact: string;
   text: string;
   template_text?: string;
+  subject?: string;
   handle?: string;
   company?: string;
   role?: string;
@@ -31,6 +32,13 @@ interface ReferralDraftInfo {
   description?: string;
   resume_path?: string;
   portal_url?: string;
+  attachments?: AttachmentMeta[];
+}
+
+function formatBytes(b: number): string {
+  if (b < 1024) return `${b} B`;
+  if (b < 1024 * 1024) return `${(b / 1024).toFixed(1)} KB`;
+  return `${(b / (1024 * 1024)).toFixed(1)} MB`;
 }
 
 /** The message a send approval is about, when it has one (other approvals carry no draft). */
@@ -39,12 +47,23 @@ function draftOf(a: Approval): ReferralDraftInfo | null {
   const p = a.action_payload;
   if (!p || typeof p !== "object") return null;
   const raw = p as Record<string, unknown>;
-  const text = typeof raw.text === "string" ? raw.text : "";
+  const text = typeof raw.text === "string" ? raw.text : (typeof raw.body === "string" ? raw.body : "");
   if (!text) return null;
+  const rawAtts = Array.isArray(raw.attachments) ? raw.attachments : [];
+  const attachments: AttachmentMeta[] = rawAtts
+    .filter((x): x is Record<string, unknown> => Boolean(x && typeof x === "object"))
+    .map((x) => ({
+      name: typeof x.name === "string" ? x.name : "attachment",
+      content_type: typeof x.content_type === "string" ? x.content_type : "application/octet-stream",
+      sha256: typeof x.sha256 === "string" ? x.sha256 : undefined,
+      size: typeof x.size === "number" ? x.size : 0,
+      url: typeof x.url === "string" ? x.url : undefined,
+    }));
   return {
     text,
     template_text: typeof raw.template_text === "string" ? raw.template_text : undefined,
-    contact: typeof raw.contact === "string" ? raw.contact : "",
+    subject: typeof raw.subject === "string" ? raw.subject : undefined,
+    contact: typeof raw.contact === "string" ? raw.contact : (typeof raw.to === "string" ? raw.to : ""),
     handle: typeof raw.handle === "string" ? raw.handle : undefined,
     company: typeof raw.company === "string" ? raw.company : undefined,
     role: typeof raw.role === "string" ? raw.role : undefined,
@@ -53,6 +72,7 @@ function draftOf(a: Approval): ReferralDraftInfo | null {
     description: typeof raw.description === "string" ? raw.description : undefined,
     resume_path: typeof raw.resume_path === "string" ? raw.resume_path : undefined,
     portal_url: typeof raw.portal_url === "string" ? raw.portal_url : undefined,
+    attachments: attachments.length > 0 ? attachments : undefined,
   };
 }
 
@@ -75,6 +95,9 @@ function approvalKind(actionType: string): { badge: string; approve: string } {
   if (actionType === "apply_draft") return { badge: "Application draft", approve: "Approve and submit" };
   if (actionType === PACKAGE_ACTION) return { badge: "Application package", approve: "Approve package" };
   if (isProposalApproval(actionType)) return { badge: "Proposed by JJ", approve: "Approve & run" };
+  if (actionType.startsWith("host_action:email") || actionType === "send_email") {
+    return { badge: "Email Outreach", approve: "Approve & Send Email" };
+  }
   return { badge: "Phase 2: Referral Follow-Up", approve: "Approve & Send" };
 }
 
@@ -820,6 +843,46 @@ export default function ApprovalsPage() {
                             </span>
                           )}
                         </div>
+
+                        {draft.subject && (
+                          <div className="flex items-center gap-2 pt-0.5 text-xs">
+                            <span className="font-semibold text-foreground/80">Subject:</span>
+                            <span className="font-medium text-foreground">{draft.subject}</span>
+                          </div>
+                        )}
+
+                        {draft.attachments && draft.attachments.length > 0 && (
+                          <div className="space-y-1 pt-1">
+                            <div className="flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                              <Paperclip className="size-3" />
+                              <span>Attachments ({draft.attachments.length})</span>
+                            </div>
+                            <div className="flex flex-wrap gap-2">
+                              {draft.attachments.map((att, i) => (
+                                <div
+                                  key={i}
+                                  className="inline-flex items-center gap-1.5 rounded-lg border bg-background px-2.5 py-1 text-xs font-mono text-foreground shadow-2xs"
+                                  data-testid={`attachment-${i}`}
+                                >
+                                  <FileText className="size-3.5 text-primary" />
+                                  <span className="font-medium">{att.name}</span>
+                                  <span className="text-[11px] text-muted-foreground">({formatBytes(att.size)})</span>
+                                  {att.url && (
+                                    <a
+                                      href={att.url}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      className="ml-1 inline-flex items-center text-primary hover:underline"
+                                      title="Preview / Download"
+                                    >
+                                      <ExternalLink className="size-3" />
+                                    </a>
+                                  )}
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        )}
 
                         <div className="rounded-md bg-amber-500/10 px-2.5 py-1 text-[11px] text-amber-700 dark:text-amber-300">
                           <strong>Step 2 Notice:</strong> Apply to the job on the company portal first. Send this referral message after applying.

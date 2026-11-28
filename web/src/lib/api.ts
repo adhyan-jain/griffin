@@ -169,6 +169,14 @@ export interface Approval {
   created_at: string;
 }
 
+export interface AttachmentMeta {
+  name: string;
+  content_type: string;
+  sha256?: string;
+  size: number;
+  url?: string;
+}
+
 export type OutreachStatus = "found" | "drafted" | "approved" | "sent" | "replied" | "followup_due" | "closed";
 
 export interface OutreachLimits {

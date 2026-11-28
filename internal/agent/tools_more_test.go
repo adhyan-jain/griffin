@@ -63,6 +63,11 @@ func (f *fakeHolder) HoldAlumniOutreach(_ context.Context, u uuid.UUID, name str
 	return &domain.Approval{ID: uuid.New(), UserID: u}, nil
 }
 
+func (f *fakeHolder) HoldAgentAction(_ context.Context, u uuid.UUID, actionType, summary string, payload []byte) (*domain.Approval, error) {
+	f.held = append(f.held, actionType+" "+summary+" "+string(payload))
+	return &domain.Approval{ID: uuid.New(), UserID: u, ActionType: actionType, Summary: summary, ActionPayload: payload}, nil
+}
+
 type fakeOutreach struct {
 	OutreachAPI
 	camp    *domain.OutreachCampaign

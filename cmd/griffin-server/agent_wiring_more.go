@@ -13,6 +13,7 @@ import (
 	"github.com/griffin/core/internal/config"
 	"github.com/griffin/core/internal/database"
 	"github.com/griffin/core/internal/domain"
+	"github.com/griffin/core/internal/mailer"
 	"github.com/griffin/core/internal/repository"
 	"github.com/griffin/core/internal/research"
 	"github.com/griffin/core/internal/service"
@@ -34,6 +35,7 @@ func chatMoreDeps(cfg *config.Config, db database.Querier, engine *service.TaskE
 	outreach := repository.NewOutreachRepository(db)
 	profiles := repository.NewPostgresProfileRepository(db)
 	tasks := repository.NewPostgresTaskRepository(db)
+	artRepo := repository.NewPostgresArtifactRepository(db)
 	m := agent.MoreDeps{
 		People: people, Holder: engine, Profiles: owner, GradCutoff: cfg.AlumniGraduationCutoff,
 		VIT:      service.NewVITCampaignService(db, people, repository.NewCampaignRepository(db)),
@@ -42,7 +44,10 @@ func chatMoreDeps(cfg *config.Config, db database.Querier, engine *service.TaskE
 		Policy:        service.NewPolicyService(repository.NewPostgresPolicyRepository(db)),
 		Notifications: repository.NewPostgresNotificationRepository(db),
 		Archive:       tasks, DeleteTask: engine.DeleteTask, ApprovalEdit: engine,
-		TaskInfo: taskInfo{tasks, repository.NewReportRepository(db)},
+		TaskInfo:           taskInfo{tasks, repository.NewReportRepository(db)},
+		Mailer:             mailer.NewMailer(mailer.MailConfig{}, ""),
+		AttachmentResolver: service.NewAttachmentResolver(artRepo, store),
+		ActionHolder:       engine,
 	}
 	if cfg.HostsEnabled {
 		m.Hosts = service.NewHostService(repository.NewPostgresHostRepository(db), tasks, time.Duration(max(cfg.LeaseDurationSeconds, 60))*time.Second, slog.Default())
