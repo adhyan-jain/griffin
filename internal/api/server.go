@@ -429,6 +429,11 @@ func NewServer(deps ServerDependencies) *Server {
 	mux.Handle("POST /api/v1/workers/{task_id}/heartbeat", workerAuth(http.HandlerFunc(workerHandler.Heartbeat)))
 	mux.Handle("POST /api/v1/workers/{task_id}/complete", workerAuth(http.HandlerFunc(workerHandler.CompleteTask)))
 	mux.Handle("POST /api/v1/workers/{task_id}/fail", workerAuth(http.HandlerFunc(workerHandler.FailTask)))
+	if tr, ok := deps.Agent.(handlers.AgentToolRunner); ok && deps.Engine != nil {
+		ha := handlers.HostAgentHandler{Tools: tr, Tasks: deps.Engine}
+		mux.Handle("GET /api/v1/workers/agent/tools", workerAuth(http.HandlerFunc(ha.WorkerListTools)))
+		mux.Handle("POST /api/v1/workers/agent/tools/{name}", workerAuth(http.HandlerFunc(ha.WorkerCallTool)))
+	}
 
 	schedulerHandler := handlers.NewSchedulerHandler(deps.Engine, deps.TaskRepo, deps.ScheduleRepo, deps.Wakeup, deps.Logger).WithProactive(deps.ProactiveOps...)
 	mux.Handle("POST /api/v1/scheduler/tick", workerAuth(http.HandlerFunc(schedulerHandler.Tick)))

@@ -88,3 +88,45 @@ func TestMCPListAndCallRoundTrip(t *testing.T) {
 		t.Fatalf("unknown method = %v", lines[5])
 	}
 }
+
+func TestMCPWorkerModeListAndCallRoundTrip(t *testing.T) {
+	var gotAuth, gotBody, gotPath string
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotAuth = r.Header.Get("Authorization")
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/workers/agent/tools":
+			_, _ = w.Write([]byte(`{"success":true,"data":{"tools":[{"name":"list_tasks","description":"List tasks","input_schema":{"type":"object","properties":{}}}]}}`))
+		case r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/api/v1/workers/agent/tools/"):
+			var b bytes.Buffer
+			_, _ = b.ReadFrom(r.Body)
+			gotPath, gotBody = r.URL.Path, b.String()
+			_, _ = w.Write([]byte(`{"success":true,"data":{"result":"worker tasks ok"}}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer api.Close()
+
+	in := strings.Join([]string{
+		`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`,
+		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"list_tasks","arguments":{"limit":5}}}`,
+	}, "\n") + "\n"
+	var out bytes.Buffer
+	// Worker key doesn't start with ghk_, so newServer infers worker mode
+	if err := newServer(api.URL, "secret-worker-key", "worker-task-1").serve(context.Background(), strings.NewReader(in), &out); err != nil {
+		t.Fatal(err)
+	}
+	if gotAuth != "Bearer secret-worker-key" {
+		t.Fatalf("auth = %q", gotAuth)
+	}
+	if gotPath != "/api/v1/workers/agent/tools/list_tasks" {
+		t.Fatalf("path = %q", gotPath)
+	}
+	if !strings.Contains(gotBody, `"task_id":"worker-task-1"`) {
+		t.Fatalf("body = %s", gotBody)
+	}
+	if !strings.Contains(out.String(), "worker tasks ok") {
+		t.Fatalf("output = %s", out.String())
+	}
+}

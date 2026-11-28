@@ -77,3 +77,54 @@ func TestHostAgentToolsRequireTheHostsLease(t *testing.T) {
 		t.Fatalf("held task: %d %s calls=%v", rec.Code, rec.Body, runner.calls)
 	}
 }
+
+func TestWorkerAgentToolsRequireActiveLease(t *testing.T) {
+	workerID := "worker-ec2-1"
+	userID := uuid.New()
+	running, notRunning, unleased := uuid.New(), uuid.New(), uuid.New()
+	tasks := fakeTaskGetter{
+		running:    {ID: running, UserID: userID, Status: domain.TaskStatusRunning, LeasedBy: &workerID},
+		notRunning: {ID: notRunning, UserID: userID, Status: domain.TaskStatusCompleted, LeasedBy: &workerID},
+		unleased:   {ID: unleased, UserID: userID, Status: domain.TaskStatusRunning, LeasedBy: nil},
+	}
+	runner := &fakeToolRunner{}
+	h := HostAgentHandler{Tools: runner, Tasks: tasks}
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/v1/workers/agent/tools", h.WorkerListTools)
+	mux.HandleFunc("POST /api/v1/workers/agent/tools/{name}", h.WorkerCallTool)
+
+	do := func(method, path, body string, headerTaskID ...string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		if len(headerTaskID) > 0 && headerTaskID[0] != "" {
+			req.Header.Set("X-Task-ID", headerTaskID[0])
+		}
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+		return rec
+	}
+
+	// 1. List tools
+	if rec := do("GET", "/api/v1/workers/agent/tools", ""); rec.Code != 200 || !strings.Contains(rec.Body.String(), "list_tasks") {
+		t.Fatalf("list = %d %s", rec.Code, rec.Body)
+	}
+
+	// 2. Disallowed tasks
+	for name, id := range map[string]uuid.UUID{"completed task": notRunning, "unleased task": unleased, "no such task": uuid.New()} {
+		rec := do("POST", "/api/v1/workers/agent/tools/list_tasks", `{"task_id":"`+id.String()+`","args":{}}`)
+		if rec.Code != http.StatusForbidden {
+			t.Fatalf("%s: status %d, want 403", name, rec.Code)
+		}
+	}
+
+	// 3. Allowed running leased task with body task_id
+	rec := do("POST", "/api/v1/workers/agent/tools/list_tasks", `{"task_id":"`+running.String()+`","arguments":{"limit":5}}`)
+	if rec.Code != 200 || len(runner.calls) != 1 || runner.calls[0] != userID.String()+"/"+running.String()+"/list_tasks" {
+		t.Fatalf("running task: %d %s calls=%v", rec.Code, rec.Body, runner.calls)
+	}
+
+	// 4. Allowed running leased task with X-Task-ID header
+	rec = do("POST", "/api/v1/workers/agent/tools/list_tasks", `{"arguments":{"limit":10}}`, running.String())
+	if rec.Code != 200 || len(runner.calls) != 2 {
+		t.Fatalf("running task with header: %d %s", rec.Code, rec.Body)
+	}
+}

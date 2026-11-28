@@ -17,6 +17,7 @@ import (
 // tools/list and tools/call. Every tool lives in the Griffin API; this only forwards, with the host token and task id.
 type server struct {
 	apiURL, token, taskID string
+	isWorker              bool
 	http                  *http.Client
 }
 
@@ -148,7 +149,11 @@ func (s *server) do(ctx context.Context, method, path string, body any) (json.Ra
 }
 
 func (s *server) listTools(ctx context.Context) ([]map[string]any, error) {
-	data, _, err := s.do(ctx, http.MethodGet, "/api/v1/host/agent/tools", nil)
+	path := "/api/v1/host/agent/tools"
+	if s.isWorker {
+		path = "/api/v1/workers/agent/tools"
+	}
+	data, _, err := s.do(ctx, http.MethodGet, path, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -177,7 +182,11 @@ func (s *server) callTool(ctx context.Context, name string, args json.RawMessage
 	if len(bytes.TrimSpace(args)) == 0 {
 		args = json.RawMessage("{}")
 	}
-	data, _, err := s.do(ctx, http.MethodPost, "/api/v1/host/agent/tools/"+url.PathEscape(name), map[string]any{"task_id": s.taskID, "args": args})
+	path := "/api/v1/host/agent/tools/" + url.PathEscape(name)
+	if s.isWorker {
+		path = "/api/v1/workers/agent/tools/" + url.PathEscape(name)
+	}
+	data, _, err := s.do(ctx, http.MethodPost, path, map[string]any{"task_id": s.taskID, "args": args})
 	if err != nil {
 		return text(err.Error(), true)
 	}
@@ -194,6 +203,16 @@ func (s *server) callTool(ctx context.Context, name string, args json.RawMessage
 	return text(r.Result, false)
 }
 
-func newServer(apiURL, token, taskID string) *server {
-	return &server{apiURL: apiURL, token: token, taskID: taskID, http: &http.Client{Timeout: 60 * time.Second}}
+func newServer(apiURL, token, taskID string, isWorker ...bool) *server {
+	worker := len(isWorker) > 0 && isWorker[0]
+	if len(isWorker) == 0 && !strings.HasPrefix(token, "ghk_") {
+		worker = true
+	}
+	return &server{
+		apiURL:   apiURL,
+		token:    token,
+		taskID:   taskID,
+		isWorker: worker,
+		http:     &http.Client{Timeout: 60 * time.Second},
+	}
 }

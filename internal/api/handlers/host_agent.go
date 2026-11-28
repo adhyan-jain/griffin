@@ -41,9 +41,19 @@ func (h HostAgentHandler) ListTools(w http.ResponseWriter, r *http.Request) {
 	httputil.JSON(w, http.StatusOK, map[string]any{"tools": h.Tools.ToolList()})
 }
 
+// WorkerListTools handles GET /api/v1/workers/agent/tools.
+func (h HostAgentHandler) WorkerListTools(w http.ResponseWriter, r *http.Request) {
+	if h.Tools == nil {
+		httputil.ErrorJSON(w, domain.ErrNotFound)
+		return
+	}
+	httputil.JSON(w, http.StatusOK, map[string]any{"tools": h.Tools.ToolList()})
+}
+
 type hostToolRequest struct {
-	TaskID string          `json:"task_id"`
-	Args   json.RawMessage `json:"args"`
+	TaskID    string          `json:"task_id"`
+	Args      json.RawMessage `json:"args"`
+	Arguments json.RawMessage `json:"arguments"`
 }
 
 // CallTool handles POST /api/v1/host/agent/tools/{name}.
@@ -58,6 +68,9 @@ func (h HostAgentHandler) CallTool(w http.ResponseWriter, r *http.Request) {
 		httputil.ErrorJSON(w, err)
 		return
 	}
+	if req.TaskID == "" {
+		req.TaskID = r.Header.Get("X-Task-ID")
+	}
 	taskID, err := uuid.Parse(req.TaskID)
 	if err != nil {
 		httputil.ErrorJSON(w, errors.Join(domain.ErrValidation, errors.New("task_id is required")))
@@ -69,7 +82,47 @@ func (h HostAgentHandler) CallTool(w http.ResponseWriter, r *http.Request) {
 		httputil.ErrorJSON(w, domain.ErrForbidden)
 		return
 	}
-	resp, err := h.Tools.RunTool(r.Context(), task.UserID, task.ID, r.PathValue("name"), req.Args)
+	args := req.Args
+	if len(args) == 0 && len(req.Arguments) > 0 {
+		args = req.Arguments
+	}
+	resp, err := h.Tools.RunTool(r.Context(), task.UserID, task.ID, r.PathValue("name"), args)
+	if err != nil {
+		httputil.ErrorJSON(w, errors.Join(domain.ErrNotFound, err))
+		return
+	}
+	httputil.JSON(w, http.StatusOK, resp)
+}
+
+// WorkerCallTool handles POST /api/v1/workers/agent/tools/{name}.
+func (h HostAgentHandler) WorkerCallTool(w http.ResponseWriter, r *http.Request) {
+	if h.Tools == nil || h.Tasks == nil {
+		httputil.ErrorJSON(w, domain.ErrNotFound)
+		return
+	}
+	var req hostToolRequest
+	if err := decodeBody(r, &req); err != nil {
+		httputil.ErrorJSON(w, err)
+		return
+	}
+	if req.TaskID == "" {
+		req.TaskID = r.Header.Get("X-Task-ID")
+	}
+	taskID, err := uuid.Parse(req.TaskID)
+	if err != nil {
+		httputil.ErrorJSON(w, errors.Join(domain.ErrValidation, errors.New("task_id is required")))
+		return
+	}
+	task, err := h.Tasks.GetTask(r.Context(), taskID)
+	if err != nil || task == nil || task.Status != domain.TaskStatusRunning || task.LeasedBy == nil {
+		httputil.ErrorJSON(w, domain.ErrForbidden)
+		return
+	}
+	args := req.Args
+	if len(args) == 0 && len(req.Arguments) > 0 {
+		args = req.Arguments
+	}
+	resp, err := h.Tools.RunTool(r.Context(), task.UserID, task.ID, r.PathValue("name"), args)
 	if err != nil {
 		httputil.ErrorJSON(w, errors.Join(domain.ErrNotFound, err))
 		return
