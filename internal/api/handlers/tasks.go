@@ -14,6 +14,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/griffin/core/internal/agent"
 	"github.com/griffin/core/internal/api/httputil"
 	"github.com/griffin/core/internal/api/middleware"
 	"github.com/griffin/core/internal/domain"
@@ -62,6 +63,15 @@ type TaskHandler struct {
 
 	// archiver is the task store's archive side; nil when the store has none.
 	archiver repository.TaskArchiver
+
+	// agent executes fallback for overdue jj_turn tasks.
+	agent ChatAgent
+}
+
+// WithAgent supplies the chat agent for deadline fallbacks on jj_turn tasks.
+func (h *TaskHandler) WithAgent(a ChatAgent) *TaskHandler {
+	h.agent = a
+	return h
 }
 
 // WithObjectives lets the handler route top-level objective requests through the orchestrator.
@@ -250,7 +260,67 @@ func (h *TaskHandler) GetTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if h.agent != nil && task != nil && task.Status == domain.TaskStatusQueued && len(task.InputPayload) > 0 {
+		var p struct {
+			Kind string `json:"kind"`
+		}
+		if json.Unmarshal(task.InputPayload, &p) == nil && p.Kind == "jj_turn" {
+			deadline := getDurationEnv("JJ_TURN_DEADLINE", 75*time.Second)
+			if time.Since(task.CreatedAt) > deadline {
+				task = h.fallbackJJTurn(r.Context(), task)
+			}
+		}
+	}
+
 	httputil.JSON(w, http.StatusOK, task)
+}
+
+func (h *TaskHandler) fallbackJJTurn(ctx context.Context, task *domain.Task) *domain.Task {
+	claimed, err := h.taskRepo.ClaimTaskByID(ctx, task.ID, "JJ_FALLBACK", 2*time.Minute)
+	if err != nil || claimed == nil {
+		if fresh, gerr := h.engine.GetTaskForUser(ctx, task.ID, task.UserID); gerr == nil && fresh != nil {
+			return fresh
+		}
+		return task
+	}
+
+	var p struct {
+		ConversationID string `json:"conversation_id"`
+		Message        string `json:"message"`
+	}
+	if err := json.Unmarshal(claimed.InputPayload, &p); err != nil {
+		return claimed
+	}
+	convID, err := uuid.Parse(p.ConversationID)
+	if err != nil {
+		convID = uuid.New()
+	}
+
+	res, err := h.agent.Run(ctx, agent.Input{
+		UserID:         task.UserID,
+		ConversationID: convID,
+		Message:        p.Message,
+		Origin:         agent.OriginOwnerChat,
+	})
+	if err != nil {
+		slog.Error("jj_turn deadline fallback: agent failed", "task_id", task.ID, "error", err)
+		_, _ = h.taskRepo.ReleaseLeasedTask(ctx, task.ID, "JJ_FALLBACK")
+		return claimed
+	}
+
+	out, _ := json.Marshal(map[string]any{
+		"response": res.Reply,
+		"actions":  res.Actions,
+	})
+	if err := h.engine.CompleteTask(ctx, task.ID, "JJ_FALLBACK", out); err != nil {
+		slog.Error("jj_turn deadline fallback: CompleteTask failed", "task_id", task.ID, "error", err)
+		return claimed
+	}
+
+	if updated, err := h.engine.GetTaskForUser(ctx, task.ID, task.UserID); err == nil && updated != nil {
+		return updated
+	}
+	return claimed
 }
 
 func (h *TaskHandler) ListTasks(w http.ResponseWriter, r *http.Request) {

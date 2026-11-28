@@ -79,6 +79,10 @@ type TaskRepository interface {
 	ClaimNextTaskForHost(ctx context.Context, userID uuid.UUID, workerID string, caps []string, leaseDuration time.Duration) (*domain.Task, error)
 	// ListTasksNeedingHosts returns the user's waiting (QUEUED or RETRYING) tasks that declare requirements.
 	ListTasksNeedingHosts(ctx context.Context, userID uuid.UUID, limit int) ([]*domain.Task, error)
+	// ClaimTaskByID claims and leases a specific task by its ID if it is QUEUED or RETRYING.
+	ClaimTaskByID(ctx context.Context, taskID uuid.UUID, workerID string, leaseDuration time.Duration) (*domain.Task, error)
+	// ReleaseLeasedTask returns a running leased task back to QUEUED and clears its lease.
+	ReleaseLeasedTask(ctx context.Context, taskID uuid.UUID, workerID string) (bool, error)
 }
 
 // PostgresTaskRepository implements TaskRepository on top of pgxpool.Pool.
@@ -316,7 +320,7 @@ func (r *PostgresTaskRepository) ClaimNextTask(ctx context.Context, workerID str
 			FROM tasks
 			WHERE status IN ('QUEUED', 'RETRYING')
 			  AND (scheduled_for IS NULL OR scheduled_for <= $3)
-			  AND NOT (` + needsHandsSQL("") + `)
+			  AND (NOT (` + needsHandsSQL("") + `) OR input_payload->>'kind' = 'jj_turn')
 			  AND ` + notAgentJobSQL("") + `
 			ORDER BY priority ASC, created_at ASC
 			LIMIT 1
@@ -881,7 +885,7 @@ func (r *PostgresTaskRepository) CountRunnableTasks(ctx context.Context) (int64,
 		       WHERE td.task_id = t.id AND parent.status != 'COMPLETED'
 		   ))
 		   OR (t.status = 'RETRYING' AND (t.scheduled_for IS NULL OR t.scheduled_for <= NOW()))
-		) AND NOT (` + needsHandsSQL("t.") + `)
+		) AND (NOT (` + needsHandsSQL("t.") + `) OR t.input_payload->>'kind' = 'jj_turn')
 		  AND ` + notAgentJobSQL("t.") + `
 		  AND COALESCE(t.leased_by, '') NOT LIKE 'host:%'
 	`
@@ -988,6 +992,7 @@ func (r *PostgresTaskRepository) ClaimNextTaskForHost(ctx context.Context, userI
 			WHERE user_id = $4
 			  AND status IN ('QUEUED', 'RETRYING')
 			  AND (scheduled_for IS NULL OR scheduled_for <= $3)
+			  AND (input_payload->>'host_not_before' IS NULL OR input_payload->>'host_not_before' = '' OR (input_payload->>'host_not_before')::timestamptz <= $3)
 			  AND ` + hostCanDoSQL("", "$5") + `
 			  AND ` + notAgentJobSQL("") + `
 			ORDER BY priority ASC, created_at ASC
@@ -1055,7 +1060,7 @@ func (r *PostgresTaskRepository) ExpireStaleDeviceWaits(ctx context.Context, wai
 		WITH expired AS (
 			UPDATE tasks SET status = 'FAILED', failure_reason = $1, completed_at = $2, updated_at = $2,
 				leased_by = NULL, lease_expires_at = NULL
-			WHERE status IN ('QUEUED', 'RETRYING') AND started_at IS NULL AND created_at < $3 AND `+needsHandsSQL("")+`
+			WHERE status IN ('QUEUED', 'RETRYING') AND started_at IS NULL AND created_at < $3 AND `+needsHandsSQL("")+` AND COALESCE(input_payload->>'kind', '') <> 'jj_turn'
 			RETURNING id
 		), logged AS (
 			INSERT INTO task_events (task_id, event_type, message, created_at)
@@ -1160,7 +1165,7 @@ func (r *PostgresTaskRepository) LeaseNextCodeTask(ctx context.Context, workerID
 			WHERE status IN ('QUEUED', 'RETRYING')
 			  AND leased_by IS NULL
 			  AND (scheduled_for IS NULL OR scheduled_for <= $3)
-			  AND NOT (`+needsHandsSQL("")+`)
+			  AND (NOT (`+needsHandsSQL("")+`) OR input_payload->>'kind' = 'jj_turn')
 			  AND `+notAgentJobSQL("")+`
 			  AND NOT (id::text = ANY($4::text[]))
 			ORDER BY priority ASC, created_at ASC
@@ -1258,4 +1263,40 @@ func (r *PostgresTaskRepository) UsersWithDueReminders(ctx context.Context, now 
 		out = append(out, id)
 	}
 	return out, rows.Err()
+}
+
+// ClaimTaskByID claims and leases a specific task by its ID if it is QUEUED or RETRYING.
+func (r *PostgresTaskRepository) ClaimTaskByID(ctx context.Context, taskID uuid.UUID, workerID string, leaseDuration time.Duration) (*domain.Task, error) {
+	now := time.Now().UTC()
+	leaseExpires := now.Add(leaseDuration)
+
+	query := `
+		UPDATE tasks
+		SET 
+			status = 'RUNNING',
+			leased_by = $1,
+			lease_expires_at = $2,
+			started_at = COALESCE(started_at, $3),
+			updated_at = $3
+		WHERE id = $4
+		  AND status IN ('QUEUED', 'RETRYING')
+		  AND (leased_by IS NULL OR lease_expires_at < $3)
+		RETURNING 
+			id, user_id, workspace_id, parent_id, root_id, assigned_agent_id,
+			manager_domain, title, goal, input_payload, output_payload,
+			status, priority, idempotency_key, leased_by, lease_expires_at,
+			retry_count, max_retries, failure_reason, scheduled_for, started_at, completed_at,
+			created_at, updated_at
+	`
+
+	row := r.pool.QueryRow(ctx, query, workerID, leaseExpires, now, taskID)
+	task, err := scanTask(row)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, nil // Could not claim (already claimed, running, or not found)
+		}
+		return nil, fmt.Errorf("claim task by id: %w", err)
+	}
+
+	return task, nil
 }

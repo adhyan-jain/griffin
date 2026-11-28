@@ -205,6 +205,9 @@ func NewServer(deps ServerDependencies) *Server {
 	}
 
 	taskHandler := handlers.NewTaskHandler(deps.Engine, deps.TaskRepo, deps.Wakeup, scaleToZero)
+	if deps.Agent != nil {
+		taskHandler.WithAgent(deps.Agent)
+	}
 	if deps.Orchestrator != nil {
 		taskHandler.WithPlanReconciler(deps.Orchestrator)
 		taskHandler.WithObjectives(deps.Orchestrator)

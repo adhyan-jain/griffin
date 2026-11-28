@@ -60,6 +60,12 @@ func (r *mockTaskRepoForTasksTest) ClaimNextTaskForHost(context.Context, uuid.UU
 func (r *mockTaskRepoForTasksTest) ListTasksNeedingHosts(context.Context, uuid.UUID, int) ([]*domain.Task, error) {
 	return nil, nil
 }
+func (r *mockTaskRepoForTasksTest) ClaimTaskByID(context.Context, uuid.UUID, string, time.Duration) (*domain.Task, error) {
+	return nil, nil
+}
+func (r *mockTaskRepoForTasksTest) ReleaseLeasedTask(context.Context, uuid.UUID, string) (bool, error) {
+	return true, nil
+}
 func (r *mockTaskRepoForTasksTest) RenewLease(context.Context, uuid.UUID, string, time.Duration) error {
 	return nil
 }

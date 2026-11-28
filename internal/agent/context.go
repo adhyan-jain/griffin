@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/google/uuid"
 )
 
 var ist = func() *time.Location {
@@ -40,4 +42,61 @@ func (a *Agent) systemPrompt(ctx context.Context, conv *Conversation, rs *run, n
 		b.WriteString("\nSummary of the earlier conversation:\n" + s + "\n")
 	}
 	return b.String()
+}
+
+// BrainContext builds the prompt context for an external brain (Antigravity on EC2/laptop):
+// system prompt (IST time, owner profile, memory facts, conversation summary) plus recent turns.
+func (a *Agent) BrainContext(ctx context.Context, userID, convID uuid.UUID) (string, error) {
+	conv, err := a.Store.GetConversation(ctx, userID, convID)
+	if err != nil {
+		return "", err
+	}
+	if conv == nil {
+		conv = &Conversation{ID: convID, UserID: userID}
+	}
+	now := a.now()
+	rs := &run{call: &Call{UserID: userID, Origin: OriginOwnerChat, Now: now, TurnID: uuid.New(), conv: conv}}
+	sys := a.systemPrompt(ctx, conv, rs, now)
+
+	var b strings.Builder
+	b.WriteString(sys)
+
+	recent, err := a.Store.RecentTurns(ctx, userID, convID, recentTurnCount)
+	if err == nil && len(recent) > 0 {
+		b.WriteString("\nRecent turns:\n")
+		for _, t := range recent {
+			speaker := "Owner"
+			if t.Role == "assistant" {
+				speaker = "JJ"
+			}
+			b.WriteString(fmt.Sprintf("%s: %s\n", speaker, truncate(t.Text, maxTurnChars)))
+		}
+	}
+	return b.String(), nil
+}
+
+// RecordUserTurn saves a user turn to the conversation store without running the Gemini loop.
+// Used when delegating a turn to the external brain.
+func (a *Agent) RecordUserTurn(ctx context.Context, userID, convID uuid.UUID, message string) (uuid.UUID, error) {
+	conv, err := a.Store.GetConversation(ctx, userID, convID)
+	if err != nil {
+		return uuid.Nil, err
+	}
+	if conv == nil {
+		conv = &Conversation{ID: convID, UserID: userID}
+		if err := a.Store.SaveConversation(ctx, conv); err != nil {
+			return uuid.Nil, err
+		}
+	}
+	turnID := uuid.New()
+	if err := a.Store.AppendTurn(ctx, &Turn{
+		ID:             turnID,
+		ConversationID: conv.ID,
+		UserID:         userID,
+		Role:           "user",
+		Text:           message,
+	}); err != nil {
+		return uuid.Nil, err
+	}
+	return turnID, nil
 }

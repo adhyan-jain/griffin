@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -262,8 +264,13 @@ func (h *JJChatHandler) PostMessage(w http.ResponseWriter, r *http.Request) {
 	if h.reminders != nil && !req.NewTask && h.runReminder(w, r, userID, conversationID, message, managerName) {
 		return
 	}
-	if h.agent != nil && agentWants(req, message) && h.runAgent(w, r, userID, conversationID, message, managerName, req, history) {
-		return
+	if h.agent != nil && agentWants(req, message) {
+		if h.runBrainTurn(w, r, userID, conversationID, message, req) {
+			return
+		}
+		if h.runAgent(w, r, userID, conversationID, message, managerName, req, history) {
+			return
+		}
 	}
 	// "Go ahead" after a discussion submits what the owner said in it as one objective.
 	if h.objectives != nil && !req.NewTask && service.GoAhead(message) {
@@ -759,4 +766,136 @@ func (h *JJChatHandler) wakeRunner(subjectID uuid.UUID, runnable int) runnerOutc
 		return runnerOutcome{Wake: "skipped", Detail: "worker is already running or was recently signaled"}
 	}
 	return runnerOutcome{Wake: "signaled"}
+}
+
+func getDurationEnv(key string, def time.Duration) time.Duration {
+	if val := os.Getenv(key); val != "" {
+		if d, err := time.ParseDuration(val); err == nil {
+			return d
+		}
+		if sec, err := strconv.Atoi(val); err == nil {
+			return time.Duration(sec) * time.Second
+		}
+	}
+	return def
+}
+
+func (h *JJChatHandler) runBrainTurn(w http.ResponseWriter, r *http.Request, userID, conversationID uuid.UUID, message string, req JJMessageRequest) bool {
+	// 1. Decide whether any brain is reachable:
+	//    - EC2 worker is warm (runner.WakeupController says runner state is Running or WarmingUp), OR
+	//    - At least one live device host advertises HostCapJJBrain (deviceCheck(ctx, userID, ["jj_brain"]) == true).
+	ec2Warm := false
+	if inspector, ok := h.wakeup.(interface {
+		GetRunnerState(context.Context) (runner.RunnerState, error)
+	}); ok {
+		st, err := inspector.GetRunnerState(r.Context())
+		if err == nil && (st == runner.RunnerStateRunning || st == runner.RunnerStatePending) {
+			ec2Warm = true
+		}
+	}
+	laptopLive := h.deviceCheck != nil && h.deviceCheck(r.Context(), userID, []string{domain.HostCapJJBrain})
+	if !ec2Warm && !laptopLive {
+		return false
+	}
+
+	// 2. Check idempotency key; return existing task if found.
+	if req.IdempotencyKey != nil {
+		if existing, err := h.tasks.GetTaskByIdempotencyKey(r.Context(), userID, *req.IdempotencyKey); err == nil {
+			h.writeDuplicate(w, existing, conversationID)
+			return true
+		} else if !errors.Is(err, domain.ErrNotFound) {
+			httputil.ErrorJSON(w, err)
+			return true
+		}
+	}
+
+	// 3. Append the owner turn to the conversation store.
+	if h.agent != nil {
+		if _, err := h.agent.RecordUserTurn(r.Context(), userID, conversationID, message); err != nil {
+			slog.Warn("jj chat: could not record owner turn for brain", "error", err)
+		}
+	}
+
+	// 4. Build context payload.
+	var contextPayload string
+	if h.agent != nil {
+		var err error
+		contextPayload, err = h.agent.BrainContext(r.Context(), userID, conversationID)
+		if err != nil {
+			slog.Warn("jj chat: could not build brain context", "error", err)
+		}
+	}
+
+	// 5. Compute host_not_before:
+	now := time.Now().UTC()
+	if h.now != nil {
+		now = h.now().UTC()
+	}
+	grace := getDurationEnv("JJ_LAPTOP_GRACE", 8*time.Second)
+	coldWait := getDurationEnv("JJ_EC2_COLD_WAIT", 0)
+
+	var hostNotBefore time.Time
+	var runnerOut runnerOutcome
+	if ec2Warm {
+		hostNotBefore = now.Add(grace)
+	} else {
+		hostNotBefore = now.Add(coldWait)
+		runnerOut = h.wakeRunner(conversationID, 1)
+	}
+
+	// 6. Create task:
+	//    title: "JJ TURN - " + truncate(message, 40)
+	//    priority: domain.TaskPriorityCriticalP0
+	//    manager_domain: "JJ"
+	//    status: "QUEUED"
+	//    requires: ["jj_brain"]
+	//    input_payload: {kind: "jj_turn", conversation_id, message, context, host_not_before, requires: ["jj_brain"]}
+	body := map[string]any{
+		"kind":            "jj_turn",
+		"conversation_id": conversationID.String(),
+		"message":         message,
+		"context":         contextPayload,
+		"host_not_before": hostNotBefore.Format(time.RFC3339Nano),
+		"requires":        []string{domain.HostCapJJBrain},
+	}
+	payload, err := json.Marshal(body)
+	if err != nil {
+		httputil.ErrorJSON(w, err)
+		return true
+	}
+
+	task := &domain.Task{
+		UserID:         userID,
+		ManagerDomain:  "JJ",
+		Title:          "JJ TURN - " + truncateRunes(message, 40),
+		Goal:           message,
+		InputPayload:   payload,
+		Priority:       domain.TaskPriorityCriticalP0,
+		MaxRetries:     domain.DefaultMaxRetries,
+		IdempotencyKey: req.IdempotencyKey,
+	}
+
+	created, err := h.tasks.CreateTask(r.Context(), task, nil)
+	if err != nil {
+		if req.IdempotencyKey != nil && errors.Is(err, domain.ErrIdempotentConflict) {
+			if existing, gerr := h.tasks.GetTaskByIdempotencyKey(r.Context(), userID, *req.IdempotencyKey); gerr == nil {
+				h.writeDuplicate(w, existing, conversationID)
+				return true
+			}
+		}
+		httputil.ErrorJSON(w, err)
+		return true
+	}
+
+	// 7. Return HTTP 200 with {kind: "conversation", conversation_id: convID, task_id: task.ID}
+	out := map[string]any{
+		"kind":            string(service.MessageKindConversation),
+		"conversation_id": conversationID.String(),
+		"task_id":         created.ID.String(),
+	}
+	if runnerOut.Wake != "" {
+		out["runner"] = runnerOut
+	}
+	httputil.JSON(w, http.StatusOK, out)
+	return true
 }

@@ -20,6 +20,8 @@ import (
 type ChatAgent interface {
 	Run(ctx context.Context, in agent.Input) (*agent.Result, error)
 	Undo(ctx context.Context, userID uuid.UUID, actionID string) (string, error)
+	BrainContext(ctx context.Context, userID, convID uuid.UUID) (string, error)
+	RecordUserTurn(ctx context.Context, userID, convID uuid.UUID, message string) (uuid.UUID, error)
 }
 
 // WithAgent lets chat answer with the tool-using agent; nil keeps the old path for every message.

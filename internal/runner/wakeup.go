@@ -81,6 +81,14 @@ func (c *WakeupController) Wake(ctx context.Context) (WakeOutcome, error) {
 	return out, err
 }
 
+// GetRunnerState returns the current state of the runner instance.
+func (c *WakeupController) GetRunnerState(ctx context.Context) (RunnerState, error) {
+	if c.mgr == nil {
+		return RunnerStateUnknown, nil
+	}
+	return c.mgr.GetRunnerState(ctx)
+}
+
 func (c *WakeupController) wake(ctx context.Context) (WakeOutcome, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()

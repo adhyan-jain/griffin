@@ -16,6 +16,7 @@ import (
 
 	"github.com/griffin/core/internal/domain"
 	"github.com/griffin/core/internal/repository"
+	"github.com/griffin/core/internal/runner"
 )
 
 // HostTokenPrefix marks a host token so it is recognizable (and greppable in a leak scan).
@@ -300,6 +301,29 @@ func (w *HostAwareWakeup) TriggerWakeup(ctx context.Context) error {
 		}
 	}
 	return w.inner.TriggerWakeup(ctx)
+}
+
+// GetRunnerState delegates to the inner wakeup controller if it implements runnerStateInspector.
+func (w *HostAwareWakeup) GetRunnerState(ctx context.Context) (runner.RunnerState, error) {
+	if rsi, ok := w.inner.(interface {
+		GetRunnerState(context.Context) (runner.RunnerState, error)
+	}); ok {
+		return rsi.GetRunnerState(ctx)
+	}
+	return runner.RunnerStateUnknown, nil
+}
+
+// Wake delegates to the inner wakeup controller if it implements outcomeWaker.
+func (w *HostAwareWakeup) Wake(ctx context.Context) (runner.WakeOutcome, error) {
+	if ow, ok := w.inner.(interface {
+		Wake(context.Context) (runner.WakeOutcome, error)
+	}); ok {
+		return ow.Wake(ctx)
+	}
+	if err := w.TriggerWakeup(ctx); err != nil {
+		return runner.WakeSignaled, err
+	}
+	return runner.WakeSignaled, nil
 }
 
 // hostAttemptID is the stable id of a host's attempt at a task, so claim and finish update one record.

@@ -24,6 +24,12 @@ func (f *fakeAgent) Run(_ context.Context, in agent.Input) (*agent.Result, error
 	return f.res, f.err
 }
 func (f *fakeAgent) Undo(context.Context, uuid.UUID, string) (string, error) { return "", nil }
+func (f *fakeAgent) BrainContext(context.Context, uuid.UUID, uuid.UUID) (string, error) {
+	return "", nil
+}
+func (f *fakeAgent) RecordUserTurn(_ context.Context, _, _ uuid.UUID, _ string) (uuid.UUID, error) {
+	return uuid.New(), nil
+}
 
 func TestJJChat_AgentAnswersInlineAsOwnerChat(t *testing.T) {
 	h, store, _ := newChat(nil, false)

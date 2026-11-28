@@ -117,16 +117,24 @@ func (a *Agent) Run(ctx context.Context, in Input) (*Result, error) {
 	if err != nil {
 		return nil, err
 	}
+	userTurnRecorded := false
+	if len(recent) > 0 && recent[len(recent)-1].Role == "user" && recent[len(recent)-1].Text == in.Message {
+		userTurnRecorded = true
+		recent = recent[:len(recent)-1]
+	}
 	var history []HistoryTurn
 	for _, t := range recent {
 		history = append(history, HistoryTurn{t.Role, t.Text})
 	}
-	if len(recent) == 0 {
+	if len(recent) == 0 && !userTurnRecorded {
 		history = in.ClientHistory
 	}
 
 	now := a.now()
 	userTurnID := uuid.New()
+	if userTurnRecorded {
+		userTurnID = uuid.Nil
+	}
 	rs := &run{call: &Call{UserID: in.UserID, Origin: in.Origin, Now: now, TurnID: userTurnID, conv: conv}}
 	system := a.systemPrompt(ctx, conv, rs, now)
 	rs.evidence.WriteString(in.Message + "\n" + system + "\n")
@@ -218,8 +226,10 @@ func (a *Agent) finish(ctx context.Context, in Input, conv *Conversation, rs *ru
 	if err := a.Store.SaveConversation(ctx, conv); err != nil {
 		return nil, err
 	}
-	if err := a.Store.AppendTurn(ctx, &Turn{ID: userTurnID, ConversationID: conv.ID, UserID: in.UserID, Role: "user", Text: in.Message}); err != nil {
-		return nil, err
+	if userTurnID != uuid.Nil {
+		if err := a.Store.AppendTurn(ctx, &Turn{ID: userTurnID, ConversationID: conv.ID, UserID: in.UserID, Role: "user", Text: in.Message}); err != nil {
+			return nil, err
+		}
 	}
 	calls, _ := json.Marshal(rs.toolLog)
 	if err := a.Store.AppendTurn(ctx, &Turn{ID: uuid.New(), ConversationID: conv.ID, UserID: in.UserID, Role: "assistant", Text: reply, ToolCalls: calls, Actions: rs.actions}); err != nil {
