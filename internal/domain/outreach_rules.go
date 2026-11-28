@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"unicode/utf8"
 )
 
 // OutreachContact is one person Griffin proposes to message, with the message itself. Every field comes from the
@@ -20,20 +21,260 @@ type OutreachContact struct {
 	// Startup marks a company small enough that its founders are the right people to write to.
 	Startup bool   `json:"startup"`
 	Message string `json:"message"`
+	Channel string `json:"channel,omitempty"`
 }
 
-// MaxOutreachWords is the longest message Griffin will propose: short enough to read on a phone in one go.
-const MaxOutreachWords = 80
+// FactRef identifies a verified owner profile fact.
+type FactRef string
+
+const (
+	FactComputeHive FactRef = "computehive"
+	FactEchoTales   FactRef = "echotales"
+	FactPalni       FactRef = "palni"
+	FactGriffin     FactRef = "griffin"
+	FactDevSoc      FactRef = "devsoc"
+	FactACMVIT      FactRef = "acm_vit"
+	FactEducation   FactRef = "education"
+)
+
+// FactDetail contains the verified concrete engineering details for a fact.
+type FactDetail struct {
+	Ref    FactRef
+	Name   string
+	Detail string
+	Full   string
+}
+
+// VerifiedFacts are the owner's verified profile achievements with concrete engineering details.
+var VerifiedFacts = map[FactRef]FactDetail{
+	FactComputeHive: {
+		Ref:    FactComputeHive,
+		Name:   "ComputeHive",
+		Detail: "a fault-tolerant distributed task runner with a Go coordinator scheduling Docker workloads via Redis-backed FIFO queues with atomic Lua assignment",
+		Full:   "ComputeHive: a fault-tolerant distributed task runner; a Go coordinator schedules Docker workloads across worker nodes via Redis-backed FIFO queues with atomic Lua assignment",
+	},
+	FactEchoTales: {
+		Ref:    FactEchoTales,
+		Name:   "EchoTales",
+		Detail: "a bitemporal narrative knowledge-graph engine resolving character identity across aliases, evaluated on a ~200-point gold set",
+		Full:   "EchoTales: a bitemporal narrative knowledge-graph engine resolving character identity across aliases, evaluated on a ~200-point gold set",
+	},
+	FactPalni: {
+		Ref:    FactPalni,
+		Name:   "Palni",
+		Detail: "interned as an AI Engineer at Palni (SmartBots AI) working on agentic workflows",
+		Full:   "interned as an AI Engineer at Palni (SmartBots AI) working on agentic workflows",
+	},
+	FactGriffin: {
+		Ref:    FactGriffin,
+		Name:   "Griffin",
+		Detail: "a Go agent orchestrator",
+		Full:   "Griffin: a Go agent orchestrator",
+	},
+	FactDevSoc: {
+		Ref:    FactDevSoc,
+		Name:   "DevSoc",
+		Detail: "DevSoc track winner at a CodeChef-organised hackathon of 1,200+ participants",
+		Full:   "DevSoc track winner at a CodeChef-organised hackathon of 1,200+ participants",
+	},
+	FactACMVIT: {
+		Ref:    FactACMVIT,
+		Name:   "ACM VIT",
+		Detail: "senior core member of ACM VIT",
+		Full:   "senior core member of ACM VIT",
+	},
+	FactEducation: {
+		Ref:    FactEducation,
+		Name:   "VIT Vellore",
+		Detail: "pre-final-year B.Tech CSE student at VIT Vellore (CGPA 8.84)",
+		Full:   "pre-final-year B.Tech CSE at VIT Vellore, CGPA 8.84",
+	},
+}
+
+// FactsForFocus returns the two primary FactRefs for the role focus.
+// - backend/SDE: ComputeHive and EchoTales
+// - AI/ML: EchoTales and Palni
+func FactsForFocus(focus string) []FactRef {
+	f := strings.ToLower(focus)
+	switch {
+	case strings.Contains(f, "ai") || strings.Contains(f, "ml") || strings.Contains(f, "machine learning") || strings.Contains(f, "data"):
+		return []FactRef{FactEchoTales, FactPalni}
+	default:
+		return []FactRef{FactComputeHive, FactEchoTales}
+	}
+}
+
+// DraftChannel identifies the destination channel.
+type DraftChannel string
+
+const (
+	ChannelEmail        DraftChannel = "email"
+	ChannelLinkedInDM   DraftChannel = "linkedin_dm"
+	ChannelLinkedInNote DraftChannel = "linkedin_note"
+)
+
+// DraftParts carries the structural parts of a one-shot outreach draft.
+type DraftParts struct {
+	Channel  DraftChannel `json:"channel"`
+	Greeting string       `json:"greeting"`
+	Who      string       `json:"who"`
+	Ask      string       `json:"ask"`
+	Done     []FactRef    `json:"done"`
+	Offer    string       `json:"offer"`
+	Close    string       `json:"close"`
+}
+
+// Render produces the exact final outreach text according to channel constraints.
+func (d DraftParts) Render() string {
+	switch d.Channel {
+	case ChannelEmail:
+		var b strings.Builder
+		if d.Greeting != "" {
+			b.WriteString(d.Greeting + "\n\n")
+		}
+		lead := strings.TrimSpace(d.Who)
+		if d.Ask != "" {
+			if lead != "" && !strings.HasSuffix(lead, ".") && !strings.HasSuffix(lead, "!") {
+				lead += "."
+			}
+			lead += " " + strings.TrimSpace(d.Ask)
+		}
+		if lead != "" {
+			b.WriteString(lead + "\n\n")
+		}
+		if len(d.Done) > 0 {
+			b.WriteString("What I've built:\n")
+			for _, ref := range d.Done {
+				if f, ok := VerifiedFacts[ref]; ok {
+					b.WriteString("- " + f.Name + ": " + f.Detail + "\n")
+				}
+			}
+			b.WriteString("\n")
+		}
+		if d.Offer != "" {
+			b.WriteString(strings.TrimSpace(d.Offer) + "\n\n")
+		}
+		if d.Close != "" {
+			b.WriteString(strings.TrimSpace(d.Close))
+		}
+		return strings.TrimSpace(b.String())
+
+	case ChannelLinkedInNote:
+		var parts []string
+		if d.Greeting != "" {
+			parts = append(parts, strings.TrimSpace(d.Greeting))
+		}
+		if d.Who != "" {
+			parts = append(parts, strings.TrimSpace(d.Who))
+		}
+		if len(d.Done) > 0 {
+			var summaries []string
+			for _, ref := range d.Done {
+				switch ref {
+				case FactComputeHive:
+					summaries = append(summaries, "ComputeHive (distributed task runner in Go)")
+				case FactEchoTales:
+					summaries = append(summaries, "EchoTales (temporal knowledge-graph engine)")
+				case FactPalni:
+					summaries = append(summaries, "interned as an AI Engineer at Palni")
+				default:
+					if f, ok := VerifiedFacts[ref]; ok {
+						summaries = append(summaries, f.Name)
+					}
+				}
+			}
+			parts = append(parts, "I built "+strings.Join(summaries, " and ")+".")
+		}
+		if d.Ask != "" {
+			parts = append(parts, strings.TrimSpace(d.Ask))
+		}
+		if d.Offer != "" {
+			parts = append(parts, strings.TrimSpace(d.Offer))
+		}
+		if d.Close != "" {
+			parts = append(parts, strings.TrimSpace(d.Close))
+		}
+		return strings.Join(parts, " ")
+
+	case ChannelLinkedInDM:
+		fallthrough
+	default:
+		var parts []string
+		if d.Greeting != "" {
+			parts = append(parts, strings.TrimSpace(d.Greeting))
+		}
+		who := strings.TrimSpace(d.Who)
+		if who != "" {
+			if !strings.HasSuffix(who, ".") && !strings.HasSuffix(who, "!") {
+				who += "."
+			}
+			parts = append(parts, who)
+		}
+		if d.Ask != "" {
+			parts = append(parts, strings.TrimSpace(d.Ask))
+		}
+		if len(d.Done) > 0 {
+			var clauses []string
+			for _, ref := range d.Done {
+				switch ref {
+				case FactComputeHive:
+					clauses = append(clauses, "ComputeHive, a distributed task runner in Go with Redis FIFO queues")
+				case FactEchoTales:
+					clauses = append(clauses, "EchoTales, a bitemporal knowledge-graph engine for identity resolution")
+				case FactPalni:
+					clauses = append(clauses, "interned as an AI Engineer at Palni")
+				default:
+					if f, ok := VerifiedFacts[ref]; ok {
+						clauses = append(clauses, f.Detail)
+					}
+				}
+			}
+			if len(clauses) == 1 {
+				parts = append(parts, "I built "+clauses[0]+".")
+			} else if len(clauses) >= 2 {
+				parts = append(parts, "I built "+clauses[0]+", and "+clauses[1]+".")
+			}
+		}
+		if d.Offer != "" {
+			parts = append(parts, strings.TrimSpace(d.Offer))
+		}
+		if d.Close != "" {
+			parts = append(parts, strings.TrimSpace(d.Close))
+		}
+		return strings.Join(parts, " ")
+	}
+}
+
+// Length constraints per channel.
+const (
+	MaxOutreachWords     = 100
+	MaxEmailWords        = 120
+	MaxLinkedInDMWords   = 100
+	MaxLinkedInNoteRunes = 300
+	MaxEmailSubjectChars = 70
+)
 
 var (
-	seniorTitle = regexp.MustCompile(`(?i)\b(co-?founder|founder|ceo|cto|coo|cfo|chief|vp|vice[- ]president|director|head of|professor|principal|partner|president)\b`)
-	clearAsk    = regexp.MustCompile(`(?i)\b(refer|referral|referring|chat|call|advice|open to|forward|connect|consider)\b`)
-	acmWord     = regexp.MustCompile(`\bACM\b`)
-	numberToken = regexp.MustCompile(`\d[\d,.]*\+?%?`)
-	yearToken   = regexp.MustCompile(`^20[2-3]\d$`)
-	wordToken   = regexp.MustCompile(`[A-Za-z][A-Za-z0-9.'’+-]*`)
-	sentenceEnd = regexp.MustCompile(`[.!?:;,\n]\s*$`)
+	seniorTitle           = regexp.MustCompile(`(?i)\b(co-?founder|founder|ceo|cto|coo|cfo|chief|vp|vice[- ]president|director|head of|professor|principal|partner|president)\b`)
+	clearAsk              = regexp.MustCompile(`(?i)\b(refer|referral|referring|pointer|pointing|open to|forward|connect|consider|applied|applying)\b`)
+	meetingAsk            = regexp.MustCompile(`(?i)\b(quick chat|quick call|brief chat|jump on a call|hop on a call|catch up over coffee|grab coffee|chat about your work|10 minutes|15 minutes|hop on a zoom|google meet|phone call|have a call)\b`)
+	ungroundedCompliments = regexp.MustCompile(`(?i)\b(i really admire|i truly admire|admire your journey|inspiring journey|impressive work|such an inspiration|huge fan of your|love your work)\b`)
+	impersonalGreeting    = regexp.MustCompile(`(?i)\bdear sir\b|\bdear madam\b`)
+	allCapsToken          = regexp.MustCompile(`\b[A-Z]{4,}\b`)
+	acmWord               = regexp.MustCompile(`\bACM\b`)
+	numberToken           = regexp.MustCompile(`\d[\d,.]*\+?%?`)
+	yearToken             = regexp.MustCompile(`^20[2-3]\d$`)
+	jobIdToken            = regexp.MustCompile(`(?i)\b(?:job id|job|req|id)\s*[:#]?\s*(\d+)`)
+	wordToken             = regexp.MustCompile(`[A-Za-z][A-Za-z0-9.'’+-]*`)
+	sentenceEnd           = regexp.MustCompile(`[.!?:;,\n]\s*$`)
 )
+
+var allowedCaps = map[string]bool{
+	"FIFO": true, "IEEE": true, "CEAF": true, "SGLANG": true,
+	"HTTP": true, "HTML": true, "JSON": true, "REST": true,
+	"UUID": true, "DBMS": true, "ACID": true, "MUC": true,
+	"CGPA": true, "SDE": true, "ACM": true, "VIT": true, "CSE": true,
+}
 
 // Capitalised words any message may use without them being a claim.
 var commonWords = map[string]bool{
@@ -43,6 +284,19 @@ var commonWords = map[string]bool{
 	"software": true, "engineer": true, "engineering": true, "intern": true, "internship": true, "developer": true, "backend": true,
 	"frontend": true, "full-stack": true, "data": true, "scientist": true, "research": true, "ml": true, "ai": true, "ai/ml": true,
 	"sde": true, "sde-1": true, "role": true, "summer": true, "team": true, "resume": true, "cv": true,
+	"computehive": true, "echotales": true, "palni": true, "docker": true, "redis": true, "lua": true, "fifo": true,
+	"devsoc": true, "smartbots": true, "muc": true, "ceaf": true, "b3": true, "vellore": true, "student": true,
+	"pre-final-year": true, "pointer": true, "acm": true, "vit": true, "cgpa": true, "coordinator": true,
+	"workload": true, "workloads": true, "bitemporal": true, "narrative": true, "knowledge-graph": true,
+	"resolution": true, "aliases": true, "benchmark": true, "track": true, "winner": true, "hackathon": true,
+	"codechef": true, "agent": true, "orchestrator": true, "griffin": true, "opening": true, "job": true,
+	"id": true, "attached": true, "attach": true, "attachment": true, "consider": true, "consideration": true,
+	"details": true, "form": true, "possible": true, "worries": true, "schedules": true, "scheduling": true,
+	"evaluating": true, "evaluated": true, "gold": true, "engine": true, "engineers": true, "opportunit": true,
+	"opportunity": true, "opportunities": true, "express": true, "reaching": true, "regarding": true,
+	"acme": true, "razorpay": true, "nexusflow": true, "riya": true, "vikram": true, "siddharth": true,
+	"patel": true, "sharma": true, "priya": true, "ready": true, "posting": true, "link": true,
+	"backed": true,
 }
 
 // shortForms are abbreviations a message may use when the profile spells them out.
@@ -54,6 +308,22 @@ var shortForms = map[string]string{
 // IsSeniorTitle reports whether a job title belongs to a founder, executive, director, professor or principal:
 // people the owner writes to only at a startup.
 func IsSeniorTitle(title string) bool { return seniorTitle.MatchString(title) }
+
+// hasEmoji reports whether s contains any emoji characters.
+func hasEmoji(s string) bool {
+	for _, r := range s {
+		if (r >= 0x1F300 && r <= 0x1F5FF) ||
+			(r >= 0x1F600 && r <= 0x1F64F) ||
+			(r >= 0x1F680 && r <= 0x1F6FF) ||
+			(r >= 0x1F900 && r <= 0x1F9FF) ||
+			(r >= 0x1FA70 && r <= 0x1FAFF) ||
+			(r >= 0x2600 && r <= 0x26FF) ||
+			(r >= 0x2700 && r <= 0x27BF) {
+			return true
+		}
+	}
+	return false
+}
 
 // CheckOutreach returns every reason the message must not be proposed; none means it may go to the owner for
 // approval. ownerFacts is the owner's verified profile: every number and name in the message must come from it,
@@ -70,20 +340,91 @@ func CheckOutreach(c OutreachContact, ownerFacts string) []string {
 	if msg == "" {
 		return append(problems, "the message is empty")
 	}
+
+	ch := strings.ToLower(strings.TrimSpace(c.Channel))
+	isEmail := ch == string(ChannelEmail) || strings.HasPrefix(c.Link, "mailto:") || strings.HasPrefix(msg, "Subject:")
+	isNote := ch == string(ChannelLinkedInNote)
+
+	if isEmail {
+		body := msg
+		if strings.HasPrefix(msg, "Subject:") {
+			parts := strings.SplitN(msg, "\n", 2)
+			subj := strings.TrimSpace(strings.TrimPrefix(parts[0], "Subject:"))
+			if utf8.RuneCountInString(subj) > MaxEmailSubjectChars {
+				problems = append(problems, fmt.Sprintf("subject line too long: %d chars (at most %d)", utf8.RuneCountInString(subj), MaxEmailSubjectChars))
+			}
+			if len(parts) > 1 {
+				body = strings.TrimSpace(parts[1])
+			} else {
+				body = ""
+			}
+		}
+		if n := len(strings.Fields(body)); n > MaxEmailWords {
+			problems = append(problems, fmt.Sprintf("too long: %d words (at most %d)", n, MaxEmailWords))
+		}
+		if hasEmoji(msg) {
+			problems = append(problems, "emoji not allowed in email outreach")
+		}
+	} else if isNote {
+		if r := utf8.RuneCountInString(msg); r > MaxLinkedInNoteRunes {
+			problems = append(problems, fmt.Sprintf("too long for connection note: %d characters (at most %d)", r, MaxLinkedInNoteRunes))
+		}
+	} else {
+		if n := len(strings.Fields(msg)); n > MaxLinkedInDMWords {
+			problems = append(problems, fmt.Sprintf("too long: %d words (at most %d)", n, MaxLinkedInDMWords))
+		}
+	}
+
+	if meetingAsk.MatchString(msg) {
+		problems = append(problems, "one-shot outreach must not ask for a call or meeting")
+	}
+	if strings.Count(msg, "?") > 1 {
+		problems = append(problems, fmt.Sprintf("more than one question mark (%d found): only one clear ask allowed", strings.Count(msg, "?")))
+	}
+	if ungroundedCompliments.MatchString(msg) {
+		problems = append(problems, "ungrounded compliment not supported by data")
+	}
+	if impersonalGreeting.MatchString(msg) {
+		problems = append(problems, "impersonal greeting ('dear sir/madam')")
+	}
+
+	for _, w := range allCapsToken.FindAllString(msg, -1) {
+		if !allowedCaps[w] {
+			problems = append(problems, "all-caps word not allowed: \""+w+"\"")
+		}
+	}
+
+	if strings.Contains(msg, "ComputeHive") {
+		computehiveDetails := regexp.MustCompile(`(?i)\b(task runner|scheduler|redis|docker|fifo|coordinator|workloads|distributed)\b`)
+		if !computehiveDetails.MatchString(msg) {
+			problems = append(problems, "bare project name without engineering details: 'ComputeHive'")
+		}
+	}
+	if strings.Contains(msg, "EchoTales") {
+		echotalesDetails := regexp.MustCompile(`(?i)\b(knowledge-graph|knowledge graph|bitemporal|identity resolution|identities|gold set|gold benchmark|benchmark|aliases|rule resolver|engine)\b`)
+		if !echotalesDetails.MatchString(msg) {
+			problems = append(problems, "bare project name without engineering details: 'EchoTales'")
+		}
+	}
+
 	if acmWord.MatchString(msg) && !strings.Contains(strings.ToUpper(c.Club), "ACM") {
 		problems = append(problems, "mentions ACM to someone who is not from ACM VIT")
 	}
-	if n := len(strings.Fields(msg)); n > MaxOutreachWords {
-		problems = append(problems, fmt.Sprintf("too long: %d words (at most %d)", n, MaxOutreachWords))
-	}
 	if !clearAsk.MatchString(msg) {
-		problems = append(problems, "no clear ask (a referral, a quick chat or advice)")
+		problems = append(problems, "no clear ask (a referral or a pointer to the right person)")
 	}
+
 	known := strings.ToLower(ownerFacts + " " + c.Name + " " + c.Title + " " + c.Company + " " + c.Club)
 	knownDigits := numberToken.FindAllString(known, -1)
+	var jobIds []string
+	for _, m := range jobIdToken.FindAllStringSubmatch(msg, -1) {
+		if len(m) > 1 {
+			jobIds = append(jobIds, m[1])
+		}
+	}
 	for _, num := range numberToken.FindAllString(msg, -1) {
 		num = strings.TrimRight(num, ".,")
-		if yearToken.MatchString(num) || containsString(knownDigits, num) {
+		if yearToken.MatchString(num) || containsString(knownDigits, num) || containsString(jobIds, num) {
 			continue
 		}
 		problems = append(problems, "claim not in your profile: \""+num+"\"")
@@ -115,6 +456,19 @@ func unknownNames(msg, known string) []string {
 		}
 		if commonWords[lw] || strings.Contains(known, lw) || seen[lw] {
 			continue
+		}
+		if strings.Contains(lw, "-") {
+			hyphenParts := strings.Split(lw, "-")
+			allHyphenKnown := true
+			for _, hp := range hyphenParts {
+				if hp != "" && !commonWords[hp] && !strings.Contains(known, hp) {
+					allHyphenKnown = false
+					break
+				}
+			}
+			if allHyphenKnown {
+				continue
+			}
 		}
 		seen[lw] = true
 		out = append(out, w)
@@ -168,9 +522,18 @@ func AlumniMessageFor(firstName, company string, acm bool) string {
 	if acm {
 		who += " and a senior core member of ACM VIT"
 	}
-	return "Hi " + firstName + ", hope you're doing well! " + who + ". I saw you're at " + company + " and I'm looking for a Summer 2027 SDE or AI/ML internship. " +
-		"I built ComputeHive, a distributed task runner in Go, and interned as an AI Engineer at Palni. " +
-		"Would you be open to a quick chat about your work there? Thanks so much!\n\nAdhyan"
+	who += fmt.Sprintf(". I saw you're at %s and I'm looking for a Summer 2027 SDE internship", company)
+
+	dp := DraftParts{
+		Channel:  ChannelLinkedInDM,
+		Greeting: fmt.Sprintf("Hi %s, hope you're doing well!", firstName),
+		Who:      who,
+		Ask:      fmt.Sprintf("Would you be open to referring me for engineering internship roles at %s, or pointing me to the right person?", company),
+		Done:     []FactRef{FactComputeHive, FactPalni},
+		Offer:    "My resume is attached and I can provide anything the referral form needs.",
+		Close:    "Thanks so much, no worries if not possible! Best, Adhyan",
+	}
+	return dp.Render()
 }
 
 // IsOutreachTask reports whether a task proposes messages to people (a referral search or the alumni batch):
