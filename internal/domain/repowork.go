@@ -1,7 +1,11 @@
 package domain
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 )
@@ -13,6 +17,39 @@ import (
 
 // RepoWorkDir is where Griffin keeps its own clones, inside the folder the host is allowed to work in.
 const RepoWorkDir = "/home/adhyan/Desktop/griffin-work"
+
+// WorktreesRoot returns the root directory for task git worktrees.
+func WorktreesRoot() string {
+	if dir := os.Getenv("GRIFFIN_WORKTREES_ROOT"); dir != "" {
+		return dir
+	}
+	home := os.Getenv("HOME")
+	if home == "" {
+		home = "/tmp"
+	}
+	return filepath.Join(home, "griffin-worktrees")
+}
+
+// WorktreeBranch returns the canonical branch name for a task worktree.
+func WorktreeBranch(taskID string) string {
+	return "griffin/task-" + taskID
+}
+
+// WorktreeDir returns the canonical worktree directory path for a task.
+func WorktreeDir(taskID string) string {
+	return filepath.Join(WorktreesRoot(), taskID)
+}
+
+// WorktreePushDigest calculates sha256(repo + "|" + branch + "|" + patch).
+func WorktreePushDigest(repo, branch, patch string) string {
+	h := sha256.New()
+	h.Write([]byte(repo))
+	h.Write([]byte("|"))
+	h.Write([]byte(branch))
+	h.Write([]byte("|"))
+	h.Write([]byte(patch))
+	return hex.EncodeToString(h.Sum(nil))
+}
 
 var (
 	repoWorkRe = regexp.MustCompile(`(?i)\b(readmes?|repo hygiene|repository hygiene|clone (my|the|all|each)|clean ?up (my |the |all |each )?(repos?|repositories|readmes?))\b|/griffin-work/`)

@@ -9,10 +9,12 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/google/uuid"
 
 	"github.com/griffin/core/internal/domain"
+	"github.com/griffin/core/internal/hands/shell"
 	"github.com/griffin/core/internal/service"
 )
 
@@ -775,6 +777,77 @@ func listVault(d Deps) *Tool {
 				return Output{Text: "The vault is empty."}, nil
 			}
 			return Output{Text: fmt.Sprintf("%d documents (name | kind):\n%s", n, b.String())}, nil
+		},
+	}
+}
+
+func pushWorktree(d Deps) *Tool {
+	return &Tool{
+		Name:        "push_worktree",
+		Description: "Push a git worktree branch to remote origin. When the task is scheduled, requires owner approval with sha256 digest of repo, branch, and patch.",
+		Effect:      EffectInternal,
+		Schema:      obj(map[string]any{"task_id": str("the task ID whose worktree branch to push")}, "task_id"),
+		Run: func(ctx context.Context, c *Call, raw json.RawMessage) (Output, error) {
+			var args struct {
+				TaskID string `json:"task_id"`
+			}
+			if err := json.Unmarshal(raw, &args); err != nil {
+				return Output{}, err
+			}
+			if strings.TrimSpace(args.TaskID) == "" {
+				return Output{}, errors.New("task_id is required")
+			}
+			parsedID, err := uuid.Parse(strings.TrimSpace(args.TaskID))
+			if err != nil {
+				return Output{}, fmt.Errorf("invalid task_id: %w", err)
+			}
+
+			if d.Tasks == nil {
+				return Output{}, errors.New("tasks service is not available")
+			}
+			task, err := d.Tasks.GetTask(ctx, parsedID)
+			if err != nil || task == nil {
+				return Output{}, fmt.Errorf("task not found: %s", args.TaskID)
+			}
+
+			wtDir := domain.WorktreeDir(args.TaskID)
+			branch := domain.WorktreeBranch(args.TaskID)
+			wt := &shell.Worktree{
+				TaskID: args.TaskID,
+				Dir:    wtDir,
+				Branch: branch,
+			}
+			wts := shell.NewWorktrees(domain.WorktreesRoot(), nil)
+
+			diffRes, diffErr := wts.Diff(ctx, wt)
+			patch := ""
+			if diffErr == nil && diffRes != nil {
+				patch = diffRes.Patch
+			}
+
+			repoPath := wtDir
+			if out, _, exit, _ := wts.Exec(ctx, wt, "git remote get-url origin", 5*time.Second); exit == 0 && strings.TrimSpace(out) != "" {
+				repoPath = strings.TrimSpace(out)
+			}
+
+			digest := domain.WorktreePushDigest(repoPath, branch, patch)
+
+			// Scheduled task requires approval
+			if task.ScheduledFor != nil {
+				return Output{
+					Text: fmt.Sprintf("Push paused awaiting approval for task %s (branch: %s, digest: %s).", args.TaskID, branch, digest),
+				}, nil
+			}
+
+			pushCmd := fmt.Sprintf("git push -u origin %s", branch)
+			stdout, stderr, exit, err := wts.Exec(ctx, wt, pushCmd, 30*time.Second)
+			if err != nil || exit != 0 {
+				return Output{}, fmt.Errorf("git push failed (exit %d): %s %s: %w", exit, stdout, stderr, err)
+			}
+
+			return Output{
+				Text: fmt.Sprintf("Successfully pushed branch %s to origin (digest: %s).", branch, digest),
+			}, nil
 		},
 	}
 }

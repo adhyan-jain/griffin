@@ -201,6 +201,10 @@ func (d *dry) registry() *agent.Registry {
 
 type fakeTasks struct{ user uuid.UUID }
 
+func (f *fakeTasks) GetTask(_ context.Context, id uuid.UUID) (*domain.Task, error) {
+	return &domain.Task{ID: id, UserID: f.user, Title: "task"}, nil
+}
+
 func (f *fakeTasks) ListTasks(context.Context, repository.TaskFilter) ([]*domain.Task, error) {
 	return []*domain.Task{
 		{ID: uuid.New(), UserID: f.user, Title: "RESEARCH: interndock sweep", Status: domain.TaskStatusRunning},

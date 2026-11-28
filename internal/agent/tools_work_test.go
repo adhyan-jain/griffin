@@ -3,8 +3,12 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -345,5 +349,78 @@ func TestPlaceCallWithoutContactAsks(t *testing.T) {
 	e.model.replies = replies(call("place_call", map[string]any{"kind": "sim"}), say("Who should I call?"))
 	if _, err := e.run("do a normal sim call instead"); err != nil || len(e.tasks.created) != 0 {
 		t.Fatalf("err %v created %d", err, len(e.tasks.created))
+	}
+}
+
+func TestPushWorktreeScheduledRequiresApproval(t *testing.T) {
+	taskID := uuid.New()
+	schedTime := time.Now()
+	task := &domain.Task{
+		ID:           taskID,
+		UserID:       uuid.New(),
+		Title:        "Scheduled repo work",
+		ScheduledFor: &schedTime,
+	}
+	fakeT := &fakeTasks{tasks: []*domain.Task{task}}
+	tool := pushWorktree(Deps{Tasks: fakeT})
+
+	raw, _ := json.Marshal(map[string]any{"task_id": taskID.String()})
+	out, err := tool.Run(context.Background(), &Call{UserID: task.UserID}, raw)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if !strings.Contains(out.Text, "Push paused awaiting approval") {
+		t.Fatalf("expected awaiting approval, got: %s", out.Text)
+	}
+	if !strings.Contains(out.Text, taskID.String()) {
+		t.Fatalf("expected task ID in text, got: %s", out.Text)
+	}
+}
+
+func TestPushWorktreeUnscheduled(t *testing.T) {
+	tmpDir := t.TempDir()
+	t.Setenv("GRIFFIN_WORKTREES_ROOT", tmpDir)
+
+	taskID := uuid.New()
+	task := &domain.Task{
+		ID:     taskID,
+		UserID: uuid.New(),
+		Title:  "Immediate repo work",
+	}
+	fakeT := &fakeTasks{tasks: []*domain.Task{task}}
+	tool := pushWorktree(Deps{Tasks: fakeT})
+
+	wtDir := domain.WorktreeDir(taskID.String())
+	if err := os.MkdirAll(wtDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	run := func(dir string, args ...string) {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = dir
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v in %s failed: %v, out: %s", args, dir, err, out)
+		}
+	}
+	bareRemote := filepath.Join(tmpDir, "remote.git")
+	run(tmpDir, "init", "--bare", bareRemote)
+	run(wtDir, "init")
+	run(wtDir, "config", "user.email", "test@test.com")
+	run(wtDir, "config", "user.name", "Tester")
+	run(wtDir, "remote", "add", "origin", bareRemote)
+	branch := domain.WorktreeBranch(taskID.String())
+	run(wtDir, "checkout", "-b", branch)
+	if err := os.WriteFile(filepath.Join(wtDir, "test.txt"), []byte("hello"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	run(wtDir, "add", ".")
+	run(wtDir, "commit", "-m", "initial commit")
+
+	raw, _ := json.Marshal(map[string]any{"task_id": taskID.String()})
+	out, err := tool.Run(context.Background(), &Call{UserID: task.UserID}, raw)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if !strings.Contains(out.Text, "Successfully pushed branch") {
+		t.Fatalf("expected success, got: %s", out.Text)
 	}
 }

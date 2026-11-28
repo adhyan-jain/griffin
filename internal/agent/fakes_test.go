@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -57,6 +58,20 @@ type fakeTasks struct {
 	cancelled []uuid.UUID
 	resumed   []uuid.UUID
 	created   []*domain.Task
+}
+
+func (f *fakeTasks) GetTask(_ context.Context, id uuid.UUID) (*domain.Task, error) {
+	for _, t := range f.tasks {
+		if t.ID == id {
+			return t, nil
+		}
+	}
+	for _, t := range f.created {
+		if t.ID == id {
+			return t, nil
+		}
+	}
+	return nil, fmt.Errorf("task not found: %s", id)
 }
 
 func (f *fakeTasks) ListTasks(_ context.Context, fl repository.TaskFilter) ([]*domain.Task, error) {

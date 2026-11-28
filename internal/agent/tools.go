@@ -21,6 +21,7 @@ import (
 
 // TaskAPI is the part of the task engine the tools use.
 type TaskAPI interface {
+	GetTask(ctx context.Context, id uuid.UUID) (*domain.Task, error)
 	ListTasks(ctx context.Context, f repository.TaskFilter) ([]*domain.Task, error)
 	CancelTask(ctx context.Context, id uuid.UUID, reason string) error
 	ResumeTask(ctx context.Context, id uuid.UUID) error
@@ -146,7 +147,7 @@ func NewTools(d Deps) []*Tool {
 		}
 	}
 	if d.Tasks != nil {
-		ts = append(ts, placeCall(d), laptop(d))
+		ts = append(ts, placeCall(d), laptop(d), pushWorktree(d))
 	}
 	if d.Tasks != nil && d.PhoneLive != nil {
 		ts = append(ts, phoneTool(d))
