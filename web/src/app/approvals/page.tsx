@@ -3,22 +3,26 @@
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { usePolling } from "@/lib/use-polling";
-import { Check, CheckCheck, Copy, ExternalLink, FileText, Loader2, MessageSquareDiff, Pencil, ShieldCheck, Sparkles, X } from "lucide-react";
+import { Check, CheckCheck, CheckSquare, Copy, ExternalLink, FileText, HelpCircle, Keyboard, Loader2, MessageSquareDiff, Pencil, ShieldCheck, Sparkles, Square, X } from "lucide-react";
 import { toast } from "sonner";
-import { api, type Approval } from "@/lib/api";
+import { api, type Approval, type PermissionSuggestion } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { RiskBadge, StatusBadge } from "@/components/StatusBadge";
+import { StatusBadge } from "@/components/StatusBadge";
+import { RiskBadge } from "@/components/risk-badge";
 import { PackageDialog } from "@/components/application-package";
 import { packageApprovalInfo, packageIdOfApproval, resumeName } from "@/lib/application-package";
 import { EmptyState, ErrorNote, PageContainer, PageHeader, timeAgo } from "@/components/page";
+import { diffSentences } from "@/lib/diff";
+import { parseHotkey } from "@/lib/approvals-hotkeys";
 
 interface ReferralDraftInfo {
   contact: string;
   text: string;
+  template_text?: string;
   handle?: string;
   company?: string;
   role?: string;
@@ -39,6 +43,7 @@ function draftOf(a: Approval): ReferralDraftInfo | null {
   if (!text) return null;
   return {
     text,
+    template_text: typeof raw.template_text === "string" ? raw.template_text : undefined,
     contact: typeof raw.contact === "string" ? raw.contact : "",
     handle: typeof raw.handle === "string" ? raw.handle : undefined,
     company: typeof raw.company === "string" ? raw.company : undefined,
@@ -135,10 +140,28 @@ export default function ApprovalsPage() {
   // The application package whose full view is open.
   const [packageOpen, setPackageOpen] = useState<{ id: string; title: string } | null>(null);
 
+  // Step 1.5: Suggestions banner, batch bar, and keyboard shortcuts
+  const [suggestions, setSuggestions] = useState<PermissionSuggestion[]>([]);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [batchRunning, setBatchRunning] = useState(false);
+  const [batchProgress, setBatchProgress] = useState<{ current: number; total: number } | null>(null);
+  const [helpOpen, setHelpOpen] = useState(false);
+
   const { refresh } = usePolling(
     async (signal) => {
-      setItems(await api.listApprovals(tab === "pending" ? "PENDING" : undefined, { signal }));
-      setError(null);
+      const [appList, suggList] = await Promise.allSettled([
+        api.listApprovals(tab === "pending" ? "PENDING" : undefined, { signal }),
+        api.listPermissionSuggestions({ signal }),
+      ]);
+      if (appList.status === "fulfilled") {
+        setItems(appList.value);
+        setError(null);
+      } else {
+        throw appList.reason;
+      }
+      if (suggList.status === "fulfilled") {
+        setSuggestions(suggList.value);
+      }
     },
     {
       intervalMs: 10000,
@@ -153,6 +176,7 @@ export default function ApprovalsPage() {
   // keeps running; it is not restarted.
   useEffect(() => {
     setItems(null);
+    setSelectedIds(new Set());
     refresh();
   }, [tab, refresh]);
 
@@ -238,9 +262,233 @@ export default function ApprovalsPage() {
     }
   };
 
+  // Step 1.5: Batch selection
+  const toggleSelect = (id: string) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const selectHighConfidence = () => {
+    if (!items) return;
+    const pending = items.filter((a) => a.status === "PENDING");
+    const high = pending.filter((a) => {
+      const p = a.action_payload as Record<string, unknown> | undefined;
+      const score = typeof p?.confidence === "number" ? p.confidence : (typeof p?.score === "number" ? p.score : 0);
+      return a.risk_level === "LOW" || score >= 0.85;
+    });
+    setSelectedIds(new Set(high.map((a) => a.id)));
+    toast.info(`Selected ${high.length} high-confidence approvals`);
+  };
+
+  const runBatchApprove = async () => {
+    if (selectedIds.size === 0 || batchRunning) return;
+    setBatchRunning(true);
+    const ids = Array.from(selectedIds);
+    let done = 0;
+    setBatchProgress({ current: 0, total: ids.length });
+    for (const id of ids) {
+      try {
+        await api.respondApproval(id, true);
+        done++;
+        setBatchProgress({ current: done, total: ids.length });
+        setSelectedIds((prev) => {
+          const next = new Set(prev);
+          next.delete(id);
+          return next;
+        });
+      } catch (err) {
+        toast.error(`Stopped on error: ${err instanceof Error ? err.message : "Approval failed"}`);
+        break; // RFC: stop on the first error
+      }
+    }
+    setBatchRunning(false);
+    setBatchProgress(null);
+    refresh();
+  };
+
+  // Step 1.5: Suggestions
+  const acceptSuggestion = async (key: string) => {
+    try {
+      await api.acceptPermissionSuggestion(key);
+      setSuggestions((prev) => prev.filter((s) => s.key !== key));
+      toast.success("Auto-approval rule accepted. Future matching actions will run automatically.");
+      refresh();
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Could not accept suggestion.");
+    }
+  };
+
+  const dismissSuggestion = async (key: string) => {
+    try {
+      await api.dismissPermissionSuggestion(key, false);
+      setSuggestions((prev) => prev.filter((s) => s.key !== key));
+      toast.success("Suggestion dismissed for 14 days.");
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Could not dismiss suggestion.");
+    }
+  };
+
+  // Step 1.5: Keyboard shortcuts
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const activeEl = document.activeElement;
+      const isInput =
+        activeEl instanceof HTMLInputElement ||
+        activeEl instanceof HTMLTextAreaElement ||
+        Boolean((activeEl as HTMLElement)?.isContentEditable);
+
+      const action = parseHotkey(e.key, {
+        ctrl: e.ctrlKey,
+        meta: e.metaKey,
+        alt: e.altKey,
+        isInput,
+      });
+
+      if (!action) return;
+
+      const visible = items
+        ? [...items].sort((a, b) => {
+            const aIsJob = isApplicationApproval(a.action_type) ? 0 : 1;
+            const bIsJob = isApplicationApproval(b.action_type) ? 0 : 1;
+            if (aIsJob !== bIsJob) return aIsJob - bIsJob;
+            return new Date(b.created_at).getTime() - new Date(a.created_at).getTime();
+          })
+        : [];
+      const itemIds = visible.map((a) => a.id);
+
+      if (action.type === "TOGGLE_HELP") {
+        e.preventDefault();
+        setHelpOpen((o) => !o);
+        return;
+      }
+      if (action.type === "CANCEL_EDIT") {
+        if (helpOpen) {
+          e.preventDefault();
+          setHelpOpen(false);
+        }
+        return;
+      }
+
+      if (itemIds.length === 0) return;
+
+      switch (action.type) {
+        case "MOVE_NEXT": {
+          e.preventDefault();
+          const curr = focusId ? itemIds.indexOf(focusId) : -1;
+          const nextIdx = curr < itemIds.length - 1 ? curr + 1 : 0;
+          const nextId = itemIds[nextIdx];
+          setFocusId(nextId);
+          document.getElementById(`approval-${nextId}`)?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+          break;
+        }
+        case "MOVE_PREV": {
+          e.preventDefault();
+          const curr = focusId ? itemIds.indexOf(focusId) : -1;
+          const prevIdx = curr > 0 ? curr - 1 : itemIds.length - 1;
+          const prevId = itemIds[prevIdx];
+          setFocusId(prevId);
+          document.getElementById(`approval-${prevId}`)?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+          break;
+        }
+        case "APPROVE_CURRENT": {
+          e.preventDefault();
+          const curr = visible.find((a) => a.id === focusId) ?? (visible[0]?.status === "PENDING" ? visible[0] : null);
+          if (curr && curr.status === "PENDING" && busyId !== curr.id) {
+            const currIdx = itemIds.indexOf(curr.id);
+            const nextId = currIdx < itemIds.length - 1 ? itemIds[currIdx + 1] : null;
+            void respond(curr, true);
+            if (nextId) {
+              setFocusId(nextId);
+              document.getElementById(`approval-${nextId}`)?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+            }
+          }
+          break;
+        }
+        case "DECLINE_CURRENT": {
+          e.preventDefault();
+          const curr = visible.find((a) => a.id === focusId) ?? (visible[0]?.status === "PENDING" ? visible[0] : null);
+          if (curr && curr.status === "PENDING" && busyId !== curr.id) {
+            const currIdx = itemIds.indexOf(curr.id);
+            const nextId = currIdx < itemIds.length - 1 ? itemIds[currIdx + 1] : null;
+            void respond(curr, false);
+            if (nextId) {
+              setFocusId(nextId);
+              document.getElementById(`approval-${nextId}`)?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+            }
+          }
+          break;
+        }
+        case "EDIT_CURRENT": {
+          e.preventDefault();
+          const curr = visible.find((a) => a.id === focusId) ?? visible[0];
+          if (curr && curr.status === "PENDING") {
+            const d = draftOf(curr);
+            const text = d?.text ?? "";
+            setEditing((m) => ({ ...m, [curr.id]: text }));
+          }
+          break;
+        }
+      }
+    };
+
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [items, focusId, helpOpen, busyId]);
+
   return (
     <PageContainer className="max-w-3xl">
-      <PageHeader title="Approvals" description="Actions your team wants a yes or no on before going ahead." />
+      <PageHeader
+        title="Approvals"
+        description="Actions your team wants a yes or no on before going ahead."
+        actions={
+          <Button
+            variant="outline"
+            size="sm"
+            className="h-8 gap-1.5 text-xs text-muted-foreground cursor-pointer"
+            onClick={() => setHelpOpen(true)}
+          >
+            <Keyboard className="size-3.5" /> Shortcuts (?)
+          </Button>
+        }
+      />
+
+      {suggestions.length > 0 && (
+        <div className="mb-4 rounded-xl border border-primary/40 bg-primary/10 p-4 shadow-xs" data-testid="permission-suggestion-banner">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex items-start gap-2.5">
+              <ShieldCheck className="mt-0.5 size-5 shrink-0 text-primary" />
+              <div>
+                <p className="text-sm font-semibold text-foreground">
+                  Permission memory suggestion
+                </p>
+                <p className="mt-0.5 text-xs text-muted-foreground leading-relaxed">
+                  You approved {suggestions[0].consecutive_unedited_approvals} consecutive actions for &ldquo;{suggestions[0].key}&rdquo; without changes. Auto-approve future matching actions?
+                </p>
+              </div>
+            </div>
+            <div className="flex shrink-0 items-center gap-2">
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => dismissSuggestion(suggestions[0].key)}
+              >
+                Dismiss
+              </Button>
+              <Button
+                size="sm"
+                className="bg-primary text-primary-foreground hover:bg-primary/90"
+                onClick={() => acceptSuggestion(suggestions[0].key)}
+              >
+                Accept Rule
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
 
       <Tabs value={tab} onValueChange={(v) => setTab(v as "pending" | "all")} className="mb-4">
         <TabsList className="h-auto gap-1 bg-transparent p-0">
@@ -329,10 +577,32 @@ export default function ApprovalsPage() {
               <li
                 key={a.id}
                 id={`approval-${a.id}`}
-                className={`space-y-3 rounded-xl border bg-card p-4 sm:p-5 shadow-xs scroll-mt-20 ${a.id === focusId ? "ring-2 ring-primary" : ""}`}
+                tabIndex={0}
+                aria-keyshortcuts="j k A E D ?"
+                className={`space-y-3 rounded-xl border bg-card p-4 sm:p-5 shadow-xs scroll-mt-20 outline-none transition-all ${
+                  a.id === focusId ? "ring-2 ring-primary ring-offset-2" : ""
+                }`}
+                onClick={() => setFocusId(a.id)}
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex flex-wrap items-center gap-2">
+                    {pending && (
+                      <button
+                        type="button"
+                        aria-label={selectedIds.has(a.id) ? "Deselect item" : "Select item"}
+                        className="text-muted-foreground hover:text-foreground cursor-pointer focus:outline-none"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          toggleSelect(a.id);
+                        }}
+                      >
+                        {selectedIds.has(a.id) ? (
+                          <CheckSquare className="size-4 text-primary" />
+                        ) : (
+                          <Square className="size-4" />
+                        )}
+                      </button>
+                    )}
                     <RiskBadge risk={a.risk_level} autoApproved={a.status === "APPROVED" && Boolean(a.decision_reason && a.decision_reason.startsWith("auto-rule"))} />
                     <span className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${isJobApply ? "bg-primary/20 text-primary border border-primary/30" : "bg-muted text-muted-foreground"}`}>
                       {approvalKind(a.action_type).badge}
@@ -580,7 +850,27 @@ export default function ApprovalsPage() {
                         </>
                       ) : (
                         <>
-                          <p className="whitespace-pre-wrap text-sm leading-relaxed text-foreground">{draft.text}</p>
+                          {draft.template_text && draft.template_text !== draft.text ? (
+                            <div className="text-sm leading-relaxed whitespace-pre-wrap font-sans" data-testid="diff-sentences">
+                              {diffSentences(draft.template_text, draft.text).map((part, idx) => {
+                                if (part.removed) return null;
+                                if (part.added) {
+                                  return (
+                                    <span key={idx} className="rounded bg-emerald-500/15 text-emerald-800 dark:text-emerald-200 font-medium px-0.5">
+                                      {part.value}
+                                    </span>
+                                  );
+                                }
+                                return (
+                                  <span key={idx} className="text-muted-foreground">
+                                    {part.value}
+                                  </span>
+                                );
+                              })}
+                            </div>
+                          ) : (
+                            <p className="whitespace-pre-wrap text-sm leading-relaxed text-foreground">{draft.text}</p>
+                          )}
                           {pending && (
                             <Button size="sm" variant="outline" className="h-8" onClick={() => setEditing((m) => ({ ...m, [a.id]: draft.text }))}>
                               <Pencil className="size-3.5" /> Edit Message
@@ -670,6 +960,113 @@ export default function ApprovalsPage() {
         </ul>
       </div>
     )}
+
+    {/* Step 1.5: Batch Bar shown when >= 2 items selected */}
+    {selectedIds.size >= 2 && (
+      <div
+        data-testid="approvals-batch-bar"
+        className="fixed bottom-6 left-1/2 z-40 -translate-x-1/2 flex items-center gap-3 rounded-full border border-primary/30 bg-card/95 px-5 py-3 shadow-xl backdrop-blur-md"
+      >
+        <span className="text-sm font-semibold text-foreground whitespace-nowrap">
+          {selectedIds.size} selected
+        </span>
+        {batchProgress && (
+          <span className="text-xs text-muted-foreground whitespace-nowrap">
+            Approving {batchProgress.current} of {batchProgress.total}...
+          </span>
+        )}
+        <Button
+          size="sm"
+          variant="outline"
+          className="h-8 text-xs cursor-pointer"
+          onClick={selectHighConfidence}
+          disabled={batchRunning}
+        >
+          Select high-confidence
+        </Button>
+        <Button
+          size="sm"
+          variant="ghost"
+          className="h-8 text-xs cursor-pointer"
+          onClick={() => setSelectedIds(new Set())}
+          disabled={batchRunning}
+        >
+          Clear
+        </Button>
+        <Button
+          size="sm"
+          className="h-8 bg-primary text-xs font-medium text-primary-foreground hover:bg-primary/90 cursor-pointer"
+          disabled={batchRunning}
+          onClick={runBatchApprove}
+        >
+          {batchRunning ? <Loader2 className="size-3.5 animate-spin" /> : <Check className="size-3.5" />}
+          Approve selected ({selectedIds.size})
+        </Button>
+      </div>
+    )}
+
+    {/* Step 1.5: Keyboard Shortcuts Help Modal */}
+    {helpOpen && (
+      <div
+        data-testid="hotkeys-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Keyboard Shortcuts"
+        className="fixed inset-0 z-50 flex items-center justify-center bg-background/80 backdrop-blur-xs p-4"
+      >
+        <div className="w-full max-w-md rounded-2xl border bg-card p-6 shadow-2xl space-y-4">
+          <div className="flex items-center justify-between border-b pb-3">
+            <div className="flex items-center gap-2">
+              <Keyboard className="size-5 text-primary" />
+              <h3 className="text-lg font-semibold text-foreground">Keyboard Shortcuts</h3>
+            </div>
+            <Button size="sm" variant="ghost" className="h-7 w-7 p-0 cursor-pointer" onClick={() => setHelpOpen(false)}>
+              <X className="size-4" />
+            </Button>
+          </div>
+          <dl className="grid grid-cols-2 gap-y-2.5 text-sm">
+            <dt className="text-muted-foreground">
+              <kbd className="rounded border bg-muted px-1.5 py-0.5 font-mono text-xs text-foreground">j</kbd> / <kbd className="rounded border bg-muted px-1.5 py-0.5 font-mono text-xs text-foreground">↓</kbd>
+            </dt>
+            <dd className="text-foreground">Next approval</dd>
+
+            <dt className="text-muted-foreground">
+              <kbd className="rounded border bg-muted px-1.5 py-0.5 font-mono text-xs text-foreground">k</kbd> / <kbd className="rounded border bg-muted px-1.5 py-0.5 font-mono text-xs text-foreground">↑</kbd>
+            </dt>
+            <dd className="text-foreground">Previous approval</dd>
+
+            <dt className="text-muted-foreground">
+              <kbd className="rounded border bg-muted px-1.5 py-0.5 font-mono text-xs text-foreground">A</kbd>
+            </dt>
+            <dd className="text-foreground">Approve and advance</dd>
+
+            <dt className="text-muted-foreground">
+              <kbd className="rounded border bg-muted px-1.5 py-0.5 font-mono text-xs text-foreground">E</kbd>
+            </dt>
+            <dd className="text-foreground">Edit message inline</dd>
+
+            <dt className="text-muted-foreground">
+              <kbd className="rounded border bg-muted px-1.5 py-0.5 font-mono text-xs text-foreground">D</kbd>
+            </dt>
+            <dd className="text-foreground">Decline and skip</dd>
+
+            <dt className="text-muted-foreground">
+              <kbd className="rounded border bg-muted px-1.5 py-0.5 font-mono text-xs text-foreground">?</kbd>
+            </dt>
+            <dd className="text-foreground">Toggle this help</dd>
+
+            <dt className="text-muted-foreground">
+              <kbd className="rounded border bg-muted px-1.5 py-0.5 font-mono text-xs text-foreground">Esc</kbd>
+            </dt>
+            <dd className="text-foreground">Cancel edit / close modal</dd>
+          </dl>
+          <div className="pt-2 flex justify-end">
+            <Button size="sm" onClick={() => setHelpOpen(false)}>Got it</Button>
+          </div>
+        </div>
+      </div>
+    )}
+
     <PackageDialog
       open={packageOpen !== null}
       onOpenChange={(o) => !o && setPackageOpen(null)}

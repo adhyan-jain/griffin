@@ -38,6 +38,57 @@ export type TaskPriority = "CRITICAL_P0" | "HIGH_P1" | "NORMAL_P2" | "BACKGROUND
 
 export type RiskTier = "safe" | "reversible" | "outward";
 
+export interface PermissionSuggestion {
+  key: string;
+  class: string;
+  times_approved: number;
+  consecutive_unedited_approvals: number;
+  suggestion_state: "suggested";
+  notes?: string;
+}
+
+export interface Roadblock {
+  id: string;
+  task_id: string;
+  question: string;
+  options: string[];
+  allows_custom_input: boolean;
+  default_option?: string | null;
+  status: "open" | "answered" | "expired" | "cancelled";
+  expires_at: string;
+  created_at: string;
+}
+
+export interface BoardCard {
+  task_id: string;
+  title: string;
+  manager: string;
+  status: string;
+  leased_by?: string | null;
+  lease_expires_at?: string | null;
+  current_step?: string | null;
+  started_at?: string | null;
+  risk: RiskTier;
+  quality?: { score: number; verdict: "OK" | "DEGRADED_NEEDS_REVIEW" };
+}
+
+export interface WorkforceBoard {
+  columns: {
+    queued: BoardCard[];
+    running: BoardCard[];
+    waiting: BoardCard[];
+    done_today: BoardCard[];
+    failed: BoardCard[];
+  };
+}
+
+export interface MemoryDoc {
+  kind: "soul" | "user" | "memory";
+  content: string;
+  version: number;
+  updated_at: string;
+}
+
 export const PRIORITIES: { value: TaskPriority; label: string }[] = [
   { value: "CRITICAL_P0", label: "Critical" },
   { value: "HIGH_P1", label: "High" },
@@ -1156,6 +1207,18 @@ export const api = {
   getPermissions: (opts?: ReqOpts) => fetchWithAuth<PolicyView>("/api/v1/permissions", opts),
   savePermissions: (policy: Policy, version: number) =>
     fetchWithAuth<PolicyView>("/api/v1/permissions", { method: "PUT", body: JSON.stringify({ policy, version }) }),
+  listPermissionSuggestions: (opts?: ReqOpts) =>
+    fetchWithAuth<PermissionSuggestion[]>("/api/v1/permissions/suggestions", opts),
+  acceptPermissionSuggestion: (key: string) =>
+    fetchWithAuth<{ accepted: boolean; rule: unknown }>("/api/v1/permissions/suggestions/accept", {
+      method: "POST",
+      body: JSON.stringify({ key }),
+    }),
+  dismissPermissionSuggestion: (key: string, permanent = false) =>
+    fetchWithAuth<{ dismissed: boolean }>("/api/v1/permissions/suggestions/dismiss", {
+      method: "POST",
+      body: JSON.stringify({ key, permanent }),
+    }),
 
   // Runner
   getRunnerStatus: (opts?: ReqOpts) => fetchWithAuth<RunnerStatus>("/api/v1/runner/status", opts),
