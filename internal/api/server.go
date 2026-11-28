@@ -131,6 +131,8 @@ type ServerDependencies struct {
 	// UserTx opens RLS-enforced per-request transactions. Required in production; when nil outside
 	// production, repositories use whatever connection they were built with (tests/dev).
 	UserTx *database.UserTxManager
+	// Roadblocks enables interactive clarification questions for in-flight tasks.
+	Roadblocks *service.Roadblocks
 }
 
 // NewServer initializes and configures the HTTP server.
@@ -245,6 +247,12 @@ func NewServer(deps ServerDependencies) *Server {
 		mux.Handle("GET /api/v1/scorecard", userAuth(http.HandlerFunc(rh.Scorecard)))
 		mux.Handle("GET /api/v1/scorecard/stream", userAuth(http.HandlerFunc(rh.StreamScorecard)))
 		mux.Handle("GET /api/v1/tasks/{id}/audit", userAuth(http.HandlerFunc(rh.Audit)))
+	}
+
+	if deps.Roadblocks != nil {
+		rbh := handlers.NewRoadblockHandler(deps.Roadblocks)
+		mux.Handle("GET /api/v1/roadblocks", userAuth(http.HandlerFunc(rbh.ListOpen)))
+		mux.Handle("POST /api/v1/roadblocks/{id}/respond", userAuth(http.HandlerFunc(rbh.Respond)))
 	}
 
 	if deps.Calls != nil {

@@ -42,6 +42,8 @@ type TestEnv struct {
 	Engine          *service.TaskEngine
 	Config          *config.Config
 	TaskQualityRepo repository.TaskQualityRepository
+	RoadblockRepo   repository.RoadblockRepository
+	Roadblocks      *service.Roadblocks
 }
 
 func SetupTestEnv(t *testing.T) *TestEnv {
@@ -88,6 +90,8 @@ func SetupTestEnv(t *testing.T) *TestEnv {
 	workerDefRepo := repository.NewPostgresWorkerDefinitionRepository(db.Pool)
 	orchRepo := repository.NewPostgresOrchestrationRepository(db.Pool)
 	taskQualityRepo := repository.NewPostgresTaskQualityRepository(db.Pool)
+	roadblockRepo := repository.NewPostgresRoadblockRepository(db.Pool)
+	roadblocks := service.NewRoadblocks(roadblockRepo)
 
 	engine := service.NewTaskEngine(taskRepo, approvalRepo, nil)
 	engine.SetQualityScorer(taskQualityRepo, system1.NewScorer())
@@ -114,6 +118,8 @@ func SetupTestEnv(t *testing.T) *TestEnv {
 		Engine:          engine,
 		Config:          cfg,
 		TaskQualityRepo: taskQualityRepo,
+		RoadblockRepo:   roadblockRepo,
+		Roadblocks:      roadblocks,
 	}
 }
 

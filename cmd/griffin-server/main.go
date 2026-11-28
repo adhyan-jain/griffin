@@ -147,6 +147,8 @@ func main() {
 	researchRepo := repository.NewResearchRepository(repoDB)
 	knowledgeRepo := repository.NewKnowledgeRepository(repoDB)
 	taskQualityRepo := repository.NewPostgresTaskQualityRepository(repoDB)
+	roadblockRepo := repository.NewPostgresRoadblockRepository(repoDB)
+	roadblocks := service.NewRoadblocks(roadblockRepo)
 	// voiceBrain returns a nil *gemini.Client without a key; stored directly in the LLMClient interface it would be
 	// a non-nil interface holding a nil pointer, which the router's nil checks cannot see. Only a real client goes in.
 	var researchLLM research.LLMClient
@@ -561,7 +563,7 @@ func main() {
 	}
 	engine.SetPermissionMemory(permissionMemory)
 
-	chatAgent := buildChatAgent(cfg, repoDB, engine, approvalRepo, repository.NewPostgresScheduleRepository(repoDB), reminders, ownerProfiles, storageService, listingRepo, chatExtras{Research: researchEngine, ResearchRepo: researchRepo, Briefer: briefer, Dsa: dsaCoach}, permissionMemory)
+	chatAgent := buildChatAgent(cfg, repoDB, engine, approvalRepo, repository.NewPostgresScheduleRepository(repoDB), reminders, ownerProfiles, storageService, listingRepo, chatExtras{Research: researchEngine, ResearchRepo: researchRepo, Briefer: briefer, Dsa: dsaCoach, Roadblocks: roadblocks}, permissionMemory)
 	var server *api.Server
 	if runAPI {
 		// 10. HTTP API Server
@@ -599,6 +601,7 @@ func main() {
 			OutreachRepo:         outreachRepo,
 			ReportRepo:           repository.NewReportRepository(repoDB),
 			TaskQualityRepo:      taskQualityRepo,
+			Roadblocks:           roadblocks,
 			Dsa:                  dsaCoach,
 			Calls:                callsHandler,
 			Briefer:              briefer,
@@ -620,6 +623,11 @@ func main() {
 				{Name: "agent_jobs", Timeout: 12 * time.Second, Run: agentJobsOp(chatAgent, taskRepo, engine, 10*time.Second)},
 				// Briefs (once per local day, persisted) and the outreach follow-up watchdog.
 				{Name: "briefs_and_watchdog", Run: func(c context.Context) error { briefer.Tick(c); return nil }},
+				// Expired roadblocks auto-answer default option or fail task
+				{Name: "roadblock_expiry", Timeout: 5 * time.Second, Run: func(c context.Context) error {
+					_, err := roadblocks.ExpireDue(c)
+					return err
+				}},
 			},
 			OutreachDrafter:  outreachDrafter(cfg),
 			DeviceDecider:    deviceDecider(cfg),

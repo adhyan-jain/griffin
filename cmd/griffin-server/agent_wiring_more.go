@@ -26,6 +26,7 @@ type chatExtras struct {
 	ResearchRepo research.ResearchStore
 	Briefer      *service.Briefer
 	Dsa          *service.DsaCoach
+	Roadblocks   *service.Roadblocks
 }
 
 // chatMoreDeps wires the second tool batch to the same repositories and services the HTTP handlers use.

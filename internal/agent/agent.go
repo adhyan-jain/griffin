@@ -93,6 +93,7 @@ type Call struct {
 	Origin Origin
 	Now    time.Time
 	TurnID uuid.UUID
+	TaskID *uuid.UUID
 	conv   *Conversation
 }
 

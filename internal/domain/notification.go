@@ -27,9 +27,10 @@ type Notification struct {
 
 // Notification kinds.
 const (
-	NotificationKindTask     = "task"
-	NotificationKindApproval = "approval"
-	NotificationKindReminder = "reminder"
+	NotificationKindTask      = "task"
+	NotificationKindApproval  = "approval"
+	NotificationKindReminder  = "reminder"
+	NotificationKindRoadblock = "roadblock"
 )
 
 // Notification priorities.

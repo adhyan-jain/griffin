@@ -103,6 +103,8 @@ var routeTools = map[string]string{
 	"PATCH /api/v1/campaigns/vit-alumni/targets/{id}": "update_vit_target",
 	"GET /api/v1/alumni/search-query":                 "linkedin_search_queries",
 	"POST /api/v1/alumni/search-query":                "linkedin_search_queries",
+	"GET /api/v1/roadblocks":                          "answer_roadblock",
+	"POST /api/v1/roadblocks/{id}/respond":            "answer_roadblock",
 }
 
 // routeExcluded are owner-facing routes with no chat tool, each with the reason. Keep it short.
@@ -187,6 +189,7 @@ type (
 	anyDSA        struct{ DsaAPI }
 	anyBrief      struct{ BriefAPI }
 	anyApprovalEd struct{ ApprovalEditor }
+	anyRoadblocks struct{ RoadblockAPI }
 )
 
 // fullDeps sets every dependency, so the registry holds every tool.
@@ -199,6 +202,7 @@ func fullDeps() Deps {
 		Jobs:             true,
 		PhoneLive:        func(context.Context, uuid.UUID) bool { return true },
 		PermissionMemory: &policy.Memory{},
+		Roadblocks:       anyRoadblocks{},
 		More: MoreDeps{
 			People: anyPeople{}, Holder: anyHolder{}, Importer: anyImporter{}, VIT: anyVIT{}, Outreach: anyOutreach{}, Drafter: anyDrafter{},
 			Library: anyLibrary{}, Hosts: anyHosts{}, Profile: anyProfile{}, Aliases: anyAliases{}, Policy: anyPolicy{}, Notifications: anyNotes{},

@@ -1520,4 +1520,13 @@ export const api = {
     const qs = q.toString();
     return fetchWithAuth<{ verdicts: TaskQuality[]; next: number }>(`/api/v1/scorecard/stream${qs ? `?${qs}` : ""}`);
   },
+
+  // Roadblocks
+  listRoadblocks: () => fetchWithAuth<{ roadblocks: Roadblock[] }>("/api/v1/roadblocks"),
+  respondRoadblock: (id: string, answer: string, via?: "web" | "android" | "voice") =>
+    fetchWithAuth<{ roadblock: Roadblock }>(`/api/v1/roadblocks/${encodeURIComponent(id)}/respond`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ answer, via: via ?? "web" }),
+    }),
 };

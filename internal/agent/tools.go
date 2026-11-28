@@ -76,6 +76,8 @@ type Deps struct {
 	More MoreDeps
 	// PermissionMemory manages auto-approval suggestions and rules.
 	PermissionMemory *policy.Memory
+	// Roadblocks manages in-flight clarification questions for paused tasks.
+	Roadblocks RoadblockAPI
 }
 
 // decode reads tool arguments strictly: an unknown field is an error the model can correct.
@@ -154,6 +156,9 @@ func NewTools(d Deps) []*Tool {
 	}
 	if d.Vault != nil {
 		ts = append(ts, listVault(d))
+	}
+	if d.Roadblocks != nil {
+		ts = append(ts, askOwner(d), answerRoadblock(d))
 	}
 	ts = append(ts, newMoreTools(d)...)
 	return append(ts, readMore(), startJob(d))

@@ -24,13 +24,14 @@ import {
   Table2,
   type LucideIcon,
 } from "lucide-react";
-import { api, clearAuthToken, getCurrentUser, resolveAuthToken, type RunnerStatus, type UserProfile } from "@/lib/api";
+import { api, clearAuthToken, getCurrentUser, resolveAuthToken, type Roadblock, type RunnerStatus, type UserProfile } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { usePolling } from "@/lib/use-polling";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useManagerName } from "@/lib/manager-name";
 import { SystemStatusDot } from "@/components/system-status";
+import { RoadblockDialog } from "@/components/roadblock-dialog";
 
 const DeepField = dynamic(() => import("@/components/fx/deep-field"), { ssr: false });
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
@@ -57,18 +58,24 @@ const isActive = (pathname: string, href: string) => (href === "/" ? pathname ==
 function useShellData(enabled: boolean) {
   const [runner, setRunner] = useState<RunnerStatus | null>(null);
   const [pending, setPending] = useState(0);
+  const [roadblocks, setRoadblocks] = useState<Roadblock[]>([]);
   usePolling(
     async (signal) => {
-      const [r, a] = await Promise.allSettled([api.getRunnerStatus({ signal }), api.listApprovals("PENDING", { signal })]);
+      const [r, a, rb] = await Promise.allSettled([
+        api.getRunnerStatus({ signal }),
+        api.listApprovals("PENDING", { signal }),
+        api.listRoadblocks(),
+      ]);
       if (signal.aborted) return;
       if (r.status === "fulfilled") setRunner(r.value);
       if (a.status === "fulfilled") setPending(a.value.length);
+      if (rb.status === "fulfilled") setRoadblocks(rb.value.roadblocks ?? []);
       // Both failed: let the poller back off instead of hammering a struggling API.
       if (r.status === "rejected" && a.status === "rejected") throw r.reason;
     },
     { intervalMs: 30000, enabled },
   );
-  return { runner, pending };
+  return { runner, pending, roadblocks };
 }
 
 function Brand() {
@@ -151,7 +158,9 @@ export function AppShell({ children }: { children: ReactNode }) {
   const [authed, setAuthed] = useState(false);
   const [user, setUser] = useState<UserProfile | null>(null);
   const [moreOpen, setMoreOpen] = useState(false);
-  const { runner, pending } = useShellData(authed);
+  const { runner, pending, roadblocks } = useShellData(authed);
+  const [dismissedRoadblockIds, setDismissedRoadblockIds] = useState<string[]>([]);
+  const activeRoadblock = roadblocks.find((rb) => !dismissedRoadblockIds.includes(rb.id)) ?? null;
   const managerName = useManagerName();
   // The chat entry is named after the owner's manager; every other entry keeps its fixed label.
   const navLabel = (href: string, label: string) => (href === "/chat" ? `Ask ${managerName}` : label);
@@ -339,6 +348,17 @@ export function AppShell({ children }: { children: ReactNode }) {
           </div>
         </SheetContent>
       </Sheet>
+      <RoadblockDialog
+        roadblock={activeRoadblock}
+        onClose={() => {
+          if (activeRoadblock) {
+            setDismissedRoadblockIds((prev) => [...prev, activeRoadblock.id]);
+          }
+        }}
+        onAnswered={(rb) => {
+          setDismissedRoadblockIds((prev) => [...prev, rb.id]);
+        }}
+      />
     </div>
   );
 }

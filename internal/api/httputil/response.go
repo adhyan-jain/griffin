@@ -73,7 +73,22 @@ func ErrorJSON(w http.ResponseWriter, err error) {
 		code = "CONFLICT"
 		msg = err.Error()
 
-	case errors.Is(err, domain.ErrValidation):
+	case errors.Is(err, domain.ErrRoadblockNotOpen):
+		status = http.StatusConflict
+		code = "ROADBLOCK_NOT_OPEN"
+		msg = err.Error()
+
+	case errors.Is(err, domain.ErrRoadblockNotFound):
+		status = http.StatusNotFound
+		code = "NOT_FOUND"
+		msg = err.Error()
+
+	case errors.Is(err, domain.ErrInvalidAnswer):
+		status = http.StatusUnprocessableEntity
+		code = "UNPROCESSABLE_ENTITY"
+		msg = err.Error()
+
+	case errors.Is(err, domain.ErrValidation), errors.Is(err, domain.ErrRoadblockValidation):
 		status = http.StatusBadRequest
 		code = "VALIDATION_ERROR"
 		msg = err.Error()

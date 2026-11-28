@@ -59,6 +59,9 @@ func buildChatAgent(cfg *config.Config, repoDB database.Querier, engine *service
 		}
 		deps.Trackers, deps.Vault = lists, store
 	}
+	if extras.Roadblocks != nil {
+		deps.Roadblocks = extras.Roadblocks
+	}
 	laptopTools := agent.NewLaptopTools(agent.LaptopDeps{Tasks: engine, Covers: func(ctx context.Context, user uuid.UUID, required []string) bool {
 		hosts, err := hostRepo.ListHosts(ctx, user)
 		return err == nil && domain.AnyHostCovers(hosts, required, time.Now().UTC())
