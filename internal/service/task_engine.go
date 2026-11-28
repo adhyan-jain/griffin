@@ -17,6 +17,7 @@ import (
 	"github.com/griffin/core/internal/policy"
 	"github.com/griffin/core/internal/repository"
 	"github.com/griffin/core/internal/scheduler"
+	"github.com/griffin/core/internal/system1"
 )
 
 // orchestratorWorkerID is the synthetic lease holder the JJ orchestrator uses for root tasks.
@@ -55,11 +56,21 @@ type TaskEngine struct {
 	onAgentJobFail func(ctx context.Context, task *domain.Task, reason string) error
 	// permissionMemory records approval decisions and suggests auto-approve rules.
 	permissionMemory *policy.Memory
+	// qualityRepo persists task quality scores.
+	qualityRepo repository.TaskQualityRepository
+	// scorer computes quality score and verdict on completed tasks.
+	scorer *system1.Scorer
 }
 
 // SetPermissionMemory sets the permission memory manager for learning approval patterns.
 func (e *TaskEngine) SetPermissionMemory(m *policy.Memory) {
 	e.permissionMemory = m
+}
+
+// SetQualityScorer attaches a task quality repository and scorer to the engine.
+func (e *TaskEngine) SetQualityScorer(repo repository.TaskQualityRepository, scorer *system1.Scorer) {
+	e.qualityRepo = repo
+	e.scorer = scorer
 }
 
 // OnPackageDecided sets what happens when the owner decides on an application package.
@@ -305,6 +316,97 @@ func (e *TaskEngine) CompleteTask(ctx context.Context, taskID uuid.UUID, workerI
 		Message:   "Task execution completed successfully",
 		Metadata:  json.RawMessage("{}"),
 	})
+
+	if e.scorer != nil && e.qualityRepo != nil {
+		if t, gerr := e.taskRepo.GetTaskByID(ctx, taskID); gerr == nil && t != nil {
+			instruction := strings.TrimSpace(t.Goal)
+			if instruction == "" {
+				instruction = strings.TrimSpace(t.Title)
+			}
+			var inMap map[string]any
+			if len(t.InputPayload) > 0 {
+				_ = json.Unmarshal(t.InputPayload, &inMap)
+				if p, ok := inMap["prompt"].(string); ok && strings.TrimSpace(p) != "" {
+					instruction = strings.TrimSpace(p)
+				} else if inst, ok := inMap["instruction"].(string); ok && strings.TrimSpace(inst) != "" {
+					instruction = strings.TrimSpace(inst)
+				}
+			}
+
+			outStr := domain.ResultText(output)
+			if outStr == "" {
+				outStr = string(output)
+			}
+
+			var outMap map[string]any
+			if len(output) > 0 {
+				_ = json.Unmarshal(output, &outMap)
+			}
+
+			var actions []string
+			if rawActions, ok := outMap["actions"].([]any); ok {
+				for _, a := range rawActions {
+					if s, ok := a.(string); ok && s != "" {
+						actions = append(actions, s)
+					}
+				}
+			}
+			if events, err := e.taskRepo.GetEvents(ctx, taskID); err == nil {
+				for _, ev := range events {
+					if ev.EventType == "TOOL_CALLED" || strings.EqualFold(ev.EventType, "tool_call") {
+						if ev.Message != "" {
+							actions = append(actions, ev.Message)
+						}
+					}
+				}
+			}
+
+			var artifacts []string
+			if rawArts, ok := outMap["artifacts"].([]any); ok {
+				for _, a := range rawArts {
+					if s, ok := a.(string); ok && s != "" {
+						artifacts = append(artifacts, s)
+					}
+				}
+			}
+
+			var grounding []string
+			if rawGrounding, ok := outMap["grounding"].([]any); ok {
+				for _, g := range rawGrounding {
+					if s, ok := g.(string); ok && s != "" {
+						grounding = append(grounding, s)
+					}
+				}
+			}
+			if rawGrounding, ok := inMap["grounding"].([]any); ok {
+				for _, g := range rawGrounding {
+					if s, ok := g.(string); ok && s != "" {
+						grounding = append(grounding, s)
+					}
+				}
+			}
+
+			scoreRes := e.scorer.Score(system1.ScoreInput{
+				Instruction: instruction,
+				Output:      outStr,
+				Actions:     actions,
+				Grounding:   grounding,
+				Artifacts:   artifacts,
+			})
+
+			q := &domain.TaskQuality{
+				TaskID:  taskID,
+				UserID:  t.UserID,
+				Score:   scoreRes.Score,
+				Verdict: scoreRes.Verdict,
+				Reasons: scoreRes.Reasons,
+				Scorer:  "system1",
+			}
+			if rerr := e.qualityRepo.Record(ctx, q); rerr != nil {
+				e.logger.Warn("Failed to record task quality", "task_id", taskID, "error", rerr)
+			}
+		}
+	}
 
 	if e.onDMFinished != nil {
 		if t, gerr := e.taskRepo.GetTaskByID(ctx, taskID); gerr == nil && t != nil {

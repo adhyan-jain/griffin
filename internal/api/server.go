@@ -75,6 +75,8 @@ type ServerDependencies struct {
 	NotificationRepo repository.NotificationRepository
 	// ReportRepo enables the scorecard and per-task audit trail; nil leaves those routes off.
 	ReportRepo *repository.ReportRepository
+	// TaskQualityRepo enables task quality scoring and scorecard streaming; nil leaves stream off.
+	TaskQualityRepo repository.TaskQualityRepository
 	// Calls enables the inbound call webhooks (signed by the phone provider, not by the owner); nil leaves them off.
 	Calls *handlers.CallsHandler
 	// InboundEventRepo persists and reads triaged inbound events.
@@ -237,7 +239,11 @@ func NewServer(deps ServerDependencies) *Server {
 
 	if deps.ReportRepo != nil {
 		rh := handlers.NewReportHandler(deps.ReportRepo)
+		if deps.TaskQualityRepo != nil {
+			rh.SetQualityRepo(deps.TaskQualityRepo)
+		}
 		mux.Handle("GET /api/v1/scorecard", userAuth(http.HandlerFunc(rh.Scorecard)))
+		mux.Handle("GET /api/v1/scorecard/stream", userAuth(http.HandlerFunc(rh.StreamScorecard)))
 		mux.Handle("GET /api/v1/tasks/{id}/audit", userAuth(http.HandlerFunc(rh.Audit)))
 	}
 

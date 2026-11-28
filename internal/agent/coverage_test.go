@@ -32,6 +32,7 @@ var routeTools = map[string]string{
 	"GET /api/v1/tasks/{id}/attempts":                 "task_history",
 	"GET /api/v1/tasks/{id}/audit":                    "task_history",
 	"GET /api/v1/scorecard":                           "scorecard",
+	"GET /api/v1/scorecard/stream":                    "scorecard",
 	"POST /api/v1/calls/outbound":                     "place_call",
 	"GET /api/v1/brief":                               "daily_brief",
 	"GET /api/v1/events/inbound":                      "list_inbound_events",

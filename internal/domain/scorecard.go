@@ -8,9 +8,10 @@ import (
 
 // ScoreRow is one finished task, reduced to what the scorecard counts.
 type ScoreRow struct {
-	Status        TaskStatus
-	Output        json.RawMessage
-	FailureReason string
+	Status         TaskStatus
+	Output         json.RawMessage
+	FailureReason  string
+	QualityVerdict string
 	// Approvals is how many times the task stopped to ask the owner; Rejected is how many of those were refused.
 	Approvals int
 	Rejected  int
@@ -27,6 +28,8 @@ type Scorecard struct {
 	FalseCompletions int `json:"false_completions"`
 	// CaughtFalseCompletions are runs that reported success with no result and were stopped and turned into a failure.
 	CaughtFalseCompletions int `json:"caught_false_completions"`
+	// Degraded are completed tasks that were flagged DEGRADED_NEEDS_REVIEW by the task quality scorer.
+	Degraded int `json:"degraded"`
 	// AskedApproval counts tasks that stopped at least once to ask the owner.
 	AskedApproval int `json:"asked_approval"`
 	Rejected      int `json:"approvals_rejected"`
@@ -51,6 +54,9 @@ func ComputeScorecard(rows []ScoreRow) Scorecard {
 			s.Completed++
 			if IsEmptyOutput(r.Output) {
 				s.FalseCompletions++
+			}
+			if r.QualityVerdict == QualityVerdictDegraded || r.QualityVerdict == "DEGRADED_NEEDS_REVIEW" {
+				s.Degraded++
 			}
 		case TaskStatusFailed:
 			s.Failed++
@@ -88,8 +94,10 @@ func ScorecardMarkdown(s Scorecard, days int) string {
 | Success rate | %s (%d completed, %d failed, %d cancelled) |
 | False-completion rate | %s (%d marked done with no result) |
 | False completions caught before they counted | %d |
+| Degraded (needs review) | %d |
 | Asked for approval | %s (%d tasks, %d refused) |
 `, days, s.Finished, pct(s.SuccessRate), s.Completed, s.Failed, s.Cancelled,
 		pct(s.FalseCompletionRate), s.FalseCompletions, s.CaughtFalseCompletions,
+		s.Degraded,
 		pct(s.ApprovalRate), s.AskedApproval, s.Rejected)
 }

@@ -16,6 +16,7 @@ import (
 	"github.com/griffin/core/internal/repository"
 	"github.com/griffin/core/internal/service"
 	"github.com/griffin/core/internal/storage"
+	"github.com/griffin/core/internal/system1"
 	"github.com/griffin/core/migrations"
 )
 
@@ -40,6 +41,7 @@ type TestEnv struct {
 	Orchestrator    *service.JJOrchestrator
 	Engine          *service.TaskEngine
 	Config          *config.Config
+	TaskQualityRepo repository.TaskQualityRepository
 }
 
 func SetupTestEnv(t *testing.T) *TestEnv {
@@ -85,8 +87,10 @@ func SetupTestEnv(t *testing.T) *TestEnv {
 	artifactRepo := repository.NewPostgresArtifactRepository(db.Pool)
 	workerDefRepo := repository.NewPostgresWorkerDefinitionRepository(db.Pool)
 	orchRepo := repository.NewPostgresOrchestrationRepository(db.Pool)
+	taskQualityRepo := repository.NewPostgresTaskQualityRepository(db.Pool)
 
 	engine := service.NewTaskEngine(taskRepo, approvalRepo, nil)
+	engine.SetQualityScorer(taskQualityRepo, system1.NewScorer())
 	mgrReg := manager.NewDefaultRegistry()
 	agentFactory := service.NewAgentFactoryService(workerDefRepo, mgrReg, nil)
 	orchestrator := service.NewJJOrchestrator(engine, orchRepo, taskRepo, mgrReg, agentFactory, nil, nil)
@@ -109,6 +113,7 @@ func SetupTestEnv(t *testing.T) *TestEnv {
 		Orchestrator:    orchestrator,
 		Engine:          engine,
 		Config:          cfg,
+		TaskQualityRepo: taskQualityRepo,
 	}
 }
 
@@ -139,6 +144,7 @@ func cleanTables(t *testing.T, db *database.DB) {
 			task_events,
 			task_attempts,
 			task_dependencies,
+			task_quality,
 			tasks,
 			agents,
 			workspaces,

@@ -12,7 +12,7 @@ const ScorerThreshold = 0.65
 
 // VerdictPassed and VerdictDegraded are the standard verdict strings.
 const (
-	VerdictPassed   = "PASSED"
+	VerdictPassed   = "OK"
 	VerdictDegraded = "DEGRADED_NEEDS_REVIEW"
 )
 

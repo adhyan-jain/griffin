@@ -27,13 +27,15 @@ func NewReportRepository(pool database.Querier) *ReportRepository {
 func (r *ReportRepository) ScoreRows(ctx context.Context, userID uuid.UUID, since time.Time) ([]domain.ScoreRow, error) {
 	rows, err := r.pool.Query(ctx, `
 		SELECT t.status, t.output_payload, COALESCE(t.failure_reason, ''),
-		       COUNT(a.id)::int, COUNT(a.id) FILTER (WHERE a.status = 'REJECTED')::int
+		       COUNT(a.id)::int, COUNT(a.id) FILTER (WHERE a.status = 'REJECTED')::int,
+		       COALESCE(tq.verdict, '')
 		FROM tasks t
 		LEFT JOIN approvals a ON a.task_id = t.id
+		LEFT JOIN task_quality tq ON tq.task_id = t.id
 		WHERE t.user_id = $1 AND t.status IN ('COMPLETED','FAILED','CANCELLED')
 		  AND COALESCE(t.completed_at, t.updated_at) >= $2
 		  AND COALESCE(t.input_payload->>'kind', '') <> 'chat'
-		GROUP BY t.id`, userID, since)
+		GROUP BY t.id, tq.verdict`, userID, since)
 	if err != nil {
 		return nil, fmt.Errorf("score rows: %w", err)
 	}
@@ -42,7 +44,7 @@ func (r *ReportRepository) ScoreRows(ctx context.Context, userID uuid.UUID, sinc
 	for rows.Next() {
 		var s domain.ScoreRow
 		var output []byte
-		if err := rows.Scan(&s.Status, &output, &s.FailureReason, &s.Approvals, &s.Rejected); err != nil {
+		if err := rows.Scan(&s.Status, &output, &s.FailureReason, &s.Approvals, &s.Rejected, &s.QualityVerdict); err != nil {
 			return nil, fmt.Errorf("scan score row: %w", err)
 		}
 		s.Output = json.RawMessage(output)

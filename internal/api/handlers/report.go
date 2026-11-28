@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"strconv"
 	"time"
@@ -15,11 +16,19 @@ import (
 )
 
 // ReportHandler serves the scorecard and a task's audit trail.
-type ReportHandler struct{ repo *repository.ReportRepository }
+type ReportHandler struct {
+	repo        *repository.ReportRepository
+	qualityRepo repository.TaskQualityRepository
+}
 
 // NewReportHandler builds a ReportHandler.
 func NewReportHandler(repo *repository.ReportRepository) *ReportHandler {
 	return &ReportHandler{repo: repo}
+}
+
+// SetQualityRepo attaches a task quality repository to the report handler.
+func (h *ReportHandler) SetQualityRepo(qr repository.TaskQualityRepository) {
+	h.qualityRepo = qr
 }
 
 // Scorecard returns the counts and rates for the last ?days= (default 30, at most 365). With ?format=md it
@@ -73,6 +82,98 @@ func (h *ReportHandler) Audit(w http.ResponseWriter, r *http.Request) {
 	httputil.JSON(w, http.StatusOK, map[string]any{
 		"task_id": id, "entries": entries, "intact": domain.VerifyAudit(entries) == -1,
 	})
+}
+
+// StreamScorecard streams task quality verdicts.
+// GET /api/v1/scorecard/stream?after=<seq>&wait=<seconds>
+// Returns: {"verdicts": TaskQuality[], "next": int64}
+func (h *ReportHandler) StreamScorecard(w http.ResponseWriter, r *http.Request) {
+	if h.qualityRepo == nil {
+		httputil.ErrorJSON(w, domain.ErrNotFound)
+		return
+	}
+	userID, err := middleware.GetUserID(r.Context())
+	if err != nil {
+		httputil.ErrorJSON(w, err)
+		return
+	}
+
+	var afterSeq int64 = 0
+	if v := r.URL.Query().Get("after"); v != "" {
+		n, err := strconv.ParseInt(v, 10, 64)
+		if err != nil || n < 0 {
+			httputil.ErrorJSON(w, fmt.Errorf("%w: after must be a non-negative number", domain.ErrValidation))
+			return
+		}
+		afterSeq = n
+	}
+
+	waitSec := 20
+	if v := r.URL.Query().Get("wait"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 0 {
+			httputil.ErrorJSON(w, fmt.Errorf("%w: wait must be a non-negative number", domain.ErrValidation))
+			return
+		}
+		if n > 20 {
+			n = 20
+		}
+		waitSec = n
+	}
+
+	// 1. Immediate check
+	rows, err := h.qualityRepo.ListAfter(r.Context(), userID, afterSeq, 50)
+	if err != nil {
+		httputil.ErrorJSON(w, err)
+		return
+	}
+	if len(rows) > 0 {
+		httputil.JSON(w, http.StatusOK, map[string]any{
+			"verdicts": rows,
+			"next":     rows[len(rows)-1].Seq,
+		})
+		return
+	}
+
+	if waitSec == 0 {
+		httputil.JSON(w, http.StatusOK, map[string]any{
+			"verdicts": []*domain.TaskQuality{},
+			"next":     afterSeq,
+		})
+		return
+	}
+
+	// 2. Long-poll until waitSec deadline or request cancellation
+	deadline := time.Now().Add(time.Duration(waitSec) * time.Second)
+	ticker := time.NewTicker(250 * time.Millisecond)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-r.Context().Done():
+			return
+		case <-ticker.C:
+			rows, err := h.qualityRepo.ListAfter(r.Context(), userID, afterSeq, 50)
+			if err != nil {
+				httputil.ErrorJSON(w, err)
+				return
+			}
+			if len(rows) > 0 {
+				httputil.JSON(w, http.StatusOK, map[string]any{
+					"verdicts": rows,
+					"next":     rows[len(rows)-1].Seq,
+				})
+				return
+			}
+			if time.Now().After(deadline) {
+				httputil.JSON(w, http.StatusOK, map[string]any{
+					"verdicts": []*domain.TaskQuality{},
+					"next":     afterSeq,
+				})
+				return
+			}
+		}
+	}
 }
 
 // BriefBuilder builds the morning brief for an owner.

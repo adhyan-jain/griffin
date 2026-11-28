@@ -72,6 +72,17 @@ export interface BoardCard {
   quality?: { score: number; verdict: "OK" | "DEGRADED_NEEDS_REVIEW" };
 }
 
+export interface TaskQuality {
+  task_id: string;
+  user_id: string;
+  seq: number;
+  score: number;
+  verdict: "OK" | "DEGRADED_NEEDS_REVIEW";
+  reasons: string[];
+  scorer: string;
+  created_at: string;
+}
+
 export interface WorkforceBoard {
   columns: {
     queued: BoardCard[];
@@ -1500,4 +1511,13 @@ export const api = {
     }),
   getLinkedInQueries: () =>
     fetchWithAuth<LinkedInSearchQuery[]>("/api/v1/alumni/search-query"),
+
+  // Scorecard stream
+  streamScorecard: (after?: number, wait?: number) => {
+    const q = new URLSearchParams();
+    if (after != null) q.set("after", String(after));
+    if (wait != null) q.set("wait", String(wait));
+    const qs = q.toString();
+    return fetchWithAuth<{ verdicts: TaskQuality[]; next: number }>(`/api/v1/scorecard/stream${qs ? `?${qs}` : ""}`);
+  },
 };

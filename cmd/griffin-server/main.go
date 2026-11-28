@@ -39,6 +39,7 @@ import (
 	"github.com/griffin/core/internal/runner"
 	"github.com/griffin/core/internal/service"
 	"github.com/griffin/core/internal/storage"
+	"github.com/griffin/core/internal/system1"
 	"github.com/griffin/core/internal/worker"
 	"github.com/griffin/core/migrations"
 )
@@ -145,6 +146,7 @@ func main() {
 	outreachRepo := repository.NewOutreachRepository(repoDB)
 	researchRepo := repository.NewResearchRepository(repoDB)
 	knowledgeRepo := repository.NewKnowledgeRepository(repoDB)
+	taskQualityRepo := repository.NewPostgresTaskQualityRepository(repoDB)
 	// voiceBrain returns a nil *gemini.Client without a key; stored directly in the LLMClient interface it would be
 	// a non-nil interface holding a nil pointer, which the router's nil checks cannot see. Only a real client goes in.
 	var researchLLM research.LLMClient
@@ -193,6 +195,7 @@ func main() {
 
 	// 6. Initialize Task Engine, Manager Registry & Agent Factory
 	engine := service.NewTaskEngine(taskRepo, approvalRepo, logger)
+	engine.SetQualityScorer(taskQualityRepo, system1.NewScorer())
 	// An application the owner approves is added to the Applied tracker.
 	appliedLists := &service.TrackerLists{Store: storageService, Tasks: taskRepo, Logger: logger}
 	engine.OnApplicationApproved(func(ctx context.Context, a *domain.Approval) {
@@ -595,6 +598,7 @@ func main() {
 			CommunityReplies:     communityReplier(cfg),
 			OutreachRepo:         outreachRepo,
 			ReportRepo:           repository.NewReportRepository(repoDB),
+			TaskQualityRepo:      taskQualityRepo,
 			Dsa:                  dsaCoach,
 			Calls:                callsHandler,
 			Briefer:              briefer,
