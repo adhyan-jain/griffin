@@ -454,6 +454,7 @@ func NewServer(deps ServerDependencies) *Server {
 	mux.Handle("POST /api/v1/workers/{task_id}/heartbeat", workerAuth(http.HandlerFunc(workerHandler.Heartbeat)))
 	mux.Handle("POST /api/v1/workers/{task_id}/complete", workerAuth(http.HandlerFunc(workerHandler.CompleteTask)))
 	mux.Handle("POST /api/v1/workers/{task_id}/fail", workerAuth(http.HandlerFunc(workerHandler.FailTask)))
+	mux.Handle("POST /api/v1/workers/tasks/{id}/events", workerAuth(http.HandlerFunc(handlers.NewTaskEventsHandler(deps.TaskRepo).IngestWorkerEvents)))
 	if tr, ok := deps.Agent.(handlers.AgentToolRunner); ok && deps.Engine != nil {
 		ha := handlers.HostAgentHandler{Tools: tr, Tasks: deps.Engine}
 		mux.Handle("GET /api/v1/workers/agent/tools", workerAuth(http.HandlerFunc(ha.WorkerListTools)))
@@ -559,6 +560,7 @@ func NewServer(deps ServerDependencies) *Server {
 		mux.Handle("POST /api/v1/host/tasks/{task_id}/approval", hostAuth(http.HandlerFunc(hostHandler.RequestApproval)))
 		mux.Handle("POST /api/v1/host/tasks/{task_id}/complete", hostAuth(http.HandlerFunc(hostHandler.CompleteTask)))
 		mux.Handle("POST /api/v1/host/tasks/{task_id}/fail", hostAuth(http.HandlerFunc(hostHandler.FailTask)))
+		mux.Handle("POST /api/v1/host/tasks/{id}/events", hostAuth(http.HandlerFunc(handlers.NewTaskEventsHandler(deps.TaskRepo).IngestHostEvents)))
 		if deps.InboundEventRepo != nil || deps.InboundTriage != nil {
 			inboundHandler := handlers.NewInboundEventHandler(deps.InboundTriage, deps.InboundEventRepo)
 			mux.Handle("POST /api/v1/host/events/inbound", hostAuth(http.HandlerFunc(inboundHandler.Ingest)))

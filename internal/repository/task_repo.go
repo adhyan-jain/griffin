@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"github.com/griffin/core/internal/database"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -66,6 +67,8 @@ type TaskRepository interface {
 
 	RecordEvent(ctx context.Context, event *domain.TaskEvent) error
 	GetEvents(ctx context.Context, taskID uuid.UUID) ([]*domain.TaskEvent, error)
+	InsertTaskEventsBatch(ctx context.Context, taskID uuid.UUID, events []domain.IngestEventItem) error
+	GetEventsAfterSeq(ctx context.Context, taskID uuid.UUID, afterSeq int64, limit int) ([]*domain.TaskEvent, error)
 
 	RecordAttempt(ctx context.Context, attempt *domain.TaskAttempt) error
 	GetAttempts(ctx context.Context, taskID uuid.UUID) ([]*domain.TaskAttempt, error)
@@ -707,10 +710,10 @@ func (r *PostgresTaskRepository) RecordEvent(ctx context.Context, e *domain.Task
 
 func (r *PostgresTaskRepository) GetEvents(ctx context.Context, taskID uuid.UUID) ([]*domain.TaskEvent, error) {
 	query := `
-		SELECT id, task_id, event_type, message, metadata, created_at
+		SELECT id, seq, user_id, task_id, COALESCE(event_type, ''), COALESCE(kind, ''), COALESCE(message, ''), COALESCE(metadata, '{}'::jsonb), COALESCE(payload, '{}'::jsonb), created_at
 		FROM task_events
 		WHERE task_id = $1
-		ORDER BY created_at ASC
+		ORDER BY seq ASC, created_at ASC
 	`
 	rows, err := r.pool.Query(ctx, query, taskID)
 	if err != nil {
@@ -721,12 +724,90 @@ func (r *PostgresTaskRepository) GetEvents(ctx context.Context, taskID uuid.UUID
 	var events []*domain.TaskEvent
 	for rows.Next() {
 		var e domain.TaskEvent
-		if err := rows.Scan(&e.ID, &e.TaskID, &e.EventType, &e.Message, &e.Metadata, &e.CreatedAt); err != nil {
+		var metaRaw, payloadRaw []byte
+		if err := rows.Scan(&e.ID, &e.Seq, &e.UserID, &e.TaskID, &e.EventType, &e.Kind, &e.Message, &metaRaw, &payloadRaw, &e.CreatedAt); err != nil {
 			return nil, err
 		}
+		e.Metadata = metaRaw
+		e.Payload = payloadRaw
 		events = append(events, &e)
 	}
-	return events, nil
+	return events, rows.Err()
+}
+
+func (r *PostgresTaskRepository) InsertTaskEventsBatch(ctx context.Context, taskID uuid.UUID, events []domain.IngestEventItem) error {
+	if len(events) == 0 {
+		return nil
+	}
+	if len(events) > 200 {
+		events = events[:200]
+	}
+
+	now := time.Now().UTC()
+	var sb strings.Builder
+	sb.WriteString("INSERT INTO task_events (task_id, kind, payload, event_type, message, created_at) VALUES ")
+	args := make([]any, 0, len(events)*6)
+	for i, ev := range events {
+		if i > 0 {
+			sb.WriteString(", ")
+		}
+		pBytes := ev.Payload
+		if len(pBytes) == 0 {
+			pBytes = []byte("{}")
+		}
+		pBytes = domain.RedactJSON(pBytes)
+		idx := i * 6
+		fmt.Fprintf(&sb, "($%d, $%d, $%d, $%d, $%d, $%d)", idx+1, idx+2, idx+3, idx+4, idx+5, idx+6)
+		args = append(args, taskID, ev.Kind, pBytes, "STREAM", "", now)
+	}
+
+	_, err := r.pool.Exec(ctx, sb.String(), args...)
+	if err != nil {
+		return fmt.Errorf("insert task events batch: %w", err)
+	}
+	return nil
+}
+
+func (r *PostgresTaskRepository) GetEventsAfterSeq(ctx context.Context, taskID uuid.UUID, afterSeq int64, limit int) ([]*domain.TaskEvent, error) {
+	if limit <= 0 || limit > 500 {
+		limit = 200
+	}
+	query := `
+		SELECT id, seq, user_id, task_id, COALESCE(event_type, ''), COALESCE(kind, ''), COALESCE(message, ''), COALESCE(metadata, '{}'::jsonb), COALESCE(payload, '{}'::jsonb), created_at
+		FROM task_events
+		WHERE task_id = $1 AND seq > $2
+		ORDER BY seq ASC
+		LIMIT $3
+	`
+	rows, err := r.pool.Query(ctx, query, taskID, afterSeq, limit)
+	if err != nil {
+		return nil, fmt.Errorf("get events after seq: %w", err)
+	}
+	defer rows.Close()
+
+	var events []*domain.TaskEvent
+	for rows.Next() {
+		var e domain.TaskEvent
+		var metaRaw, payloadRaw []byte
+		if err := rows.Scan(
+			&e.ID,
+			&e.Seq,
+			&e.UserID,
+			&e.TaskID,
+			&e.EventType,
+			&e.Kind,
+			&e.Message,
+			&metaRaw,
+			&payloadRaw,
+			&e.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		e.Metadata = metaRaw
+		e.Payload = payloadRaw
+		events = append(events, &e)
+	}
+	return events, rows.Err()
 }
 
 func (r *PostgresTaskRepository) RecordAttempt(ctx context.Context, a *domain.TaskAttempt) error {

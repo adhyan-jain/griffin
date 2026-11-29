@@ -541,6 +541,69 @@ func (h *TaskHandler) GetTaskEvents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Streaming long-poll mode when after or wait is provided
+	if r.URL.Query().Has("after") || r.URL.Query().Has("wait") {
+		var after int64
+		if aStr := r.URL.Query().Get("after"); aStr != "" {
+			if n, err := strconv.ParseInt(aStr, 10, 64); err == nil && n >= 0 {
+				after = n
+			}
+		}
+		var wait int
+		if wStr := r.URL.Query().Get("wait"); wStr != "" {
+			if n, err := strconv.Atoi(wStr); err == nil && n > 0 {
+				wait = n
+			}
+		}
+		if wait > 20 {
+			wait = 20
+		}
+
+		events, err := h.taskRepo.GetEventsAfterSeq(r.Context(), taskID, after, 200)
+		if err != nil {
+			httputil.ErrorJSON(w, err)
+			return
+		}
+		if len(events) > 0 || wait == 0 {
+			nextSeq := after
+			if len(events) > 0 {
+				nextSeq = events[len(events)-1].Seq
+			}
+			httputil.JSON(w, http.StatusOK, map[string]any{"events": events, "next": nextSeq})
+			return
+		}
+
+		ctx, cancel := context.WithTimeout(r.Context(), time.Duration(wait)*time.Second)
+		defer cancel()
+		ticker := time.NewTicker(250 * time.Millisecond)
+		defer ticker.Stop()
+
+		for {
+			select {
+			case <-ctx.Done():
+				httputil.JSON(w, http.StatusOK, map[string]any{"events": []*domain.TaskEvent{}, "next": after})
+				return
+			case <-ticker.C:
+				events, err := h.taskRepo.GetEventsAfterSeq(r.Context(), taskID, after, 200)
+				if err == nil && len(events) > 0 {
+					nextSeq := events[len(events)-1].Seq
+					httputil.JSON(w, http.StatusOK, map[string]any{"events": events, "next": nextSeq})
+					return
+				}
+				t, err := h.engine.GetTaskForUser(r.Context(), taskID, userID)
+				if err == nil && t != nil && (t.Status == domain.TaskStatusCompleted || t.Status == domain.TaskStatusFailed || t.Status == domain.TaskStatusCancelled) {
+					events, _ = h.taskRepo.GetEventsAfterSeq(r.Context(), taskID, after, 200)
+					nextSeq := after
+					if len(events) > 0 {
+						nextSeq = events[len(events)-1].Seq
+					}
+					httputil.JSON(w, http.StatusOK, map[string]any{"events": events, "next": nextSeq})
+					return
+				}
+			}
+		}
+	}
+
 	events, err := h.taskRepo.GetEvents(r.Context(), taskID)
 	if err != nil {
 		httputil.ErrorJSON(w, err)

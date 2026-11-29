@@ -206,6 +206,12 @@ func (c *Client) Fail(ctx context.Context, taskID, reason string, retryable bool
 	return err
 }
 
+// PostEvents sends a batch of task streaming events to the server.
+func (c *Client) PostEvents(ctx context.Context, taskID string, events []domain.IngestEventItem) error {
+	_, err := c.do(ctx, http.MethodPost, "/api/v1/host/tasks/"+taskID+"/events", map[string]any{"events": events}, nil)
+	return err
+}
+
 // RequestApproval pauses a running task until the owner decides on one outward action. The API creates the
 // approval; the owner sees it in the app and the task resumes (or is cancelled) when they answer.
 func (c *Client) RequestApproval(ctx context.Context, taskID string, a *domain.Approval) error {

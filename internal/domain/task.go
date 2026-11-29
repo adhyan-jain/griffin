@@ -253,14 +253,24 @@ type TaskAttempt struct {
 	CreatedAt         time.Time       `json:"created_at"`
 }
 
-// TaskEvent represents an immutable append-only event in a task's audit ledger.
+// TaskEvent represents an immutable append-only event in a task's audit ledger and live execution stream.
 type TaskEvent struct {
 	ID        int64           `json:"id"`
+	Seq       int64           `json:"seq"`
+	UserID    *uuid.UUID      `json:"user_id,omitempty"`
 	TaskID    uuid.UUID       `json:"task_id"`
-	EventType string          `json:"event_type"` // 'STATUS_CHANGE', 'TOOL_CALLED', 'RETRY', 'HEARTBEAT', 'LOG'
-	Message   string          `json:"message"`
-	Metadata  json.RawMessage `json:"metadata"`
+	EventType string          `json:"event_type,omitempty"` // 'STATUS_CHANGE', 'TOOL_CALLED', 'RETRY', 'HEARTBEAT', 'LOG', 'STREAM'
+	Kind      string          `json:"kind,omitempty"`       // stdout, stderr, tool_call, tool_result, step_start, step_end, note
+	Message   string          `json:"message,omitempty"`
+	Metadata  json.RawMessage `json:"metadata,omitempty"`
+	Payload   json.RawMessage `json:"payload,omitempty"`
 	CreatedAt time.Time       `json:"created_at"`
+}
+
+// IngestEventItem represents an individual event item submitted by host or worker batches.
+type IngestEventItem struct {
+	Kind    string          `json:"kind"`
+	Payload json.RawMessage `json:"payload"`
 }
 
 var (
