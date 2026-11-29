@@ -375,3 +375,125 @@ func IsJJTurn(t *Task) bool {
 	}
 	return json.Unmarshal(t.InputPayload, &p) == nil && p.Kind == "jj_turn"
 }
+
+// RiskTier categorizes the safety/reversibility tier of a task or action.
+type RiskTier string
+
+const (
+	RiskTierSafe       RiskTier = "safe"
+	RiskTierReversible RiskTier = "reversible"
+	RiskTierOutward    RiskTier = "outward"
+)
+
+// BoardQuality summarizes the scorer verdict attached to a workforce board card.
+type BoardQuality struct {
+	Score   float64 `json:"score"`
+	Verdict string  `json:"verdict"`
+}
+
+// BoardCard represents a single task card on the Workforce Kanban board.
+type BoardCard struct {
+	TaskID         uuid.UUID     `json:"task_id"`
+	Title          string        `json:"title"`
+	Manager        string        `json:"manager"`
+	Status         string        `json:"status"`
+	LeasedBy       *string       `json:"leased_by,omitempty"`
+	LeaseExpiresAt *time.Time    `json:"lease_expires_at,omitempty"`
+	CurrentStep    *string       `json:"current_step,omitempty"`
+	StartedAt      *time.Time    `json:"started_at,omitempty"`
+	Risk           RiskTier      `json:"risk"`
+	Quality        *BoardQuality `json:"quality,omitempty"`
+}
+
+// WorkforceColumns groups board cards into the 5 Kanban columns.
+type WorkforceColumns struct {
+	Queued    []BoardCard `json:"queued"`
+	Running   []BoardCard `json:"running"`
+	Waiting   []BoardCard `json:"waiting"`
+	DoneToday []BoardCard `json:"done_today"`
+	Failed    []BoardCard `json:"failed"`
+}
+
+// WorkforceBoard is the response payload for GET /api/v1/workforce/board.
+type WorkforceBoard struct {
+	Columns WorkforceColumns `json:"columns"`
+}
+
+// NewWorkforceBoard returns an initialized WorkforceBoard with non-nil column slices.
+func NewWorkforceBoard() WorkforceBoard {
+	return WorkforceBoard{
+		Columns: WorkforceColumns{
+			Queued:    []BoardCard{},
+			Running:   []BoardCard{},
+			Waiting:   []BoardCard{},
+			DoneToday: []BoardCard{},
+			Failed:    []BoardCard{},
+		},
+	}
+}
+
+// DetermineTaskRisk derives a RiskTier from the task's InputPayload and status.
+func DetermineTaskRisk(t *Task) RiskTier {
+	if t == nil {
+		return RiskTierSafe
+	}
+	if t.Status == TaskStatusAwaitingApproval {
+		return RiskTierOutward
+	}
+	if len(t.InputPayload) > 0 {
+		var p map[string]any
+		if json.Unmarshal(t.InputPayload, &p) == nil {
+			for _, key := range []string{"risk", "risk_tier", "effect"} {
+				if v, ok := p[key].(string); ok {
+					switch strings.ToLower(strings.TrimSpace(v)) {
+					case "outward", "external", "high", "critical":
+						return RiskTierOutward
+					case "reversible", "internal", "medium":
+						return RiskTierReversible
+					case "safe", "read", "low":
+						return RiskTierSafe
+					}
+				}
+			}
+			if b, ok := p["requires_approval"].(bool); ok && b {
+				return RiskTierOutward
+			}
+			if b, ok := p["draft_only"].(bool); ok && b {
+				return RiskTierOutward
+			}
+			if _, ok := p["requires_hands"]; ok {
+				return RiskTierReversible
+			}
+		}
+	}
+	return RiskTierSafe
+}
+
+// ExtractCurrentStep derives a concise step label from a TaskEvent for board display.
+func ExtractCurrentStep(ev *TaskEvent) *string {
+	if ev == nil {
+		return nil
+	}
+	if msg := strings.TrimSpace(ev.Message); msg != "" {
+		clipped := ClipRunes(msg, 120)
+		return &clipped
+	}
+	if len(ev.Payload) > 0 {
+		var p map[string]any
+		if json.Unmarshal(ev.Payload, &p) == nil {
+			for _, key := range []string{"step", "tool", "name", "title", "message", "text"} {
+				if v, ok := p[key].(string); ok && strings.TrimSpace(v) != "" {
+					clipped := ClipRunes(strings.TrimSpace(v), 120)
+					return &clipped
+				}
+			}
+		}
+	}
+	if kind := strings.TrimSpace(ev.Kind); kind != "" {
+		return &kind
+	}
+	if et := strings.TrimSpace(ev.EventType); et != "" {
+		return &et
+	}
+	return nil
+}

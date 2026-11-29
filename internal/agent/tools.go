@@ -149,7 +149,7 @@ func NewTools(d Deps) []*Tool {
 		}
 	}
 	if d.Tasks != nil {
-		ts = append(ts, placeCall(d), laptop(d), pushWorktree(d))
+		ts = append(ts, placeCall(d), laptop(d), pushWorktree(d), workforceBoard(d))
 	}
 	if d.Tasks != nil && d.PhoneLive != nil {
 		ts = append(ts, phoneTool(d))

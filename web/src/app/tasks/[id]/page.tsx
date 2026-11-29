@@ -354,7 +354,7 @@ export default function TaskDetailPage({ params }: { params: Promise<{ id: strin
                   <div className="min-w-0">
                     <p className="text-sm">{e.message}</p>
                     <p className="text-xs text-muted-foreground">
-                      {e.event_type.replaceAll("_", " ").toLowerCase()} · {timeAgo(e.created_at)}
+                      {(e.event_type ?? e.kind ?? "event").replaceAll("_", " ").toLowerCase()} · {timeAgo(e.created_at)}
                     </p>
                   </div>
                 </li>

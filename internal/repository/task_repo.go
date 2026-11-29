@@ -69,6 +69,7 @@ type TaskRepository interface {
 	GetEvents(ctx context.Context, taskID uuid.UUID) ([]*domain.TaskEvent, error)
 	InsertTaskEventsBatch(ctx context.Context, taskID uuid.UUID, events []domain.IngestEventItem) error
 	GetEventsAfterSeq(ctx context.Context, taskID uuid.UUID, afterSeq int64, limit int) ([]*domain.TaskEvent, error)
+	GetLatestEventsForTasks(ctx context.Context, taskIDs []uuid.UUID) (map[uuid.UUID]*domain.TaskEvent, error)
 
 	RecordAttempt(ctx context.Context, attempt *domain.TaskAttempt) error
 	GetAttempts(ctx context.Context, taskID uuid.UUID) ([]*domain.TaskAttempt, error)
@@ -808,6 +809,53 @@ func (r *PostgresTaskRepository) GetEventsAfterSeq(ctx context.Context, taskID u
 		events = append(events, &e)
 	}
 	return events, rows.Err()
+}
+
+// GetLatestEventsForTasks returns the most recent TaskEvent (highest seq) for each given task ID.
+func (r *PostgresTaskRepository) GetLatestEventsForTasks(ctx context.Context, taskIDs []uuid.UUID) (map[uuid.UUID]*domain.TaskEvent, error) {
+	out := make(map[uuid.UUID]*domain.TaskEvent)
+	if len(taskIDs) == 0 {
+		return out, nil
+	}
+	idStrs := make([]string, len(taskIDs))
+	for i, id := range taskIDs {
+		idStrs[i] = id.String()
+	}
+	query := `
+		SELECT DISTINCT ON (task_id)
+			id, seq, user_id, task_id, COALESCE(event_type, ''), COALESCE(kind, ''), COALESCE(message, ''), COALESCE(metadata, '{}'::jsonb), COALESCE(payload, '{}'::jsonb), created_at
+		FROM task_events
+		WHERE task_id::text = ANY($1::text[])
+		ORDER BY task_id, seq DESC, id DESC
+	`
+	rows, err := r.pool.Query(ctx, query, idStrs)
+	if err != nil {
+		return nil, fmt.Errorf("get latest events for tasks: %w", err)
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		var e domain.TaskEvent
+		var metaRaw, payloadRaw []byte
+		if err := rows.Scan(
+			&e.ID,
+			&e.Seq,
+			&e.UserID,
+			&e.TaskID,
+			&e.EventType,
+			&e.Kind,
+			&e.Message,
+			&metaRaw,
+			&payloadRaw,
+			&e.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		e.Metadata = metaRaw
+		e.Payload = payloadRaw
+		out[e.TaskID] = &e
+	}
+	return out, rows.Err()
 }
 
 func (r *PostgresTaskRepository) RecordAttempt(ctx context.Context, a *domain.TaskAttempt) error {

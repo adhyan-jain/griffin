@@ -69,6 +69,17 @@ func (f *fakeTaskEventsRepo) GetEventsAfterSeq(ctx context.Context, taskID uuid.
 	return out, nil
 }
 
+func (f *fakeTaskEventsRepo) GetLatestEventsForTasks(ctx context.Context, taskIDs []uuid.UUID) (map[uuid.UUID]*domain.TaskEvent, error) {
+	out := make(map[uuid.UUID]*domain.TaskEvent)
+	for _, id := range taskIDs {
+		all := f.events[id]
+		if len(all) > 0 {
+			out[id] = all[len(all)-1]
+		}
+	}
+	return out, nil
+}
+
 func TestTaskEventsHandler_GetTaskEvents_ImmediateAndLongPoll(t *testing.T) {
 	repo := newFakeTaskEventsRepo()
 	handler := NewTaskEventsHandler(repo)

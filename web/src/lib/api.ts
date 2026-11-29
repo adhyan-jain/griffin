@@ -155,13 +155,30 @@ export interface TaskAttempt {
   completed_at?: string | null;
 }
 
+export type TaskEventKind =
+  | "stdout"
+  | "stderr"
+  | "tool_call"
+  | "tool_result"
+  | "step_start"
+  | "step_end"
+  | "note";
+
 export interface TaskEvent {
   id: number;
+  seq?: number;
   task_id: string;
-  event_type: string;
-  message: string;
+  event_type?: string;
+  kind?: TaskEventKind;
+  message?: string;
   metadata?: unknown;
+  payload?: Record<string, unknown>;
   created_at: string;
+}
+
+export interface TaskEventStreamResponse {
+  events: TaskEvent[];
+  next: number;
 }
 
 export type ApprovalStatus = "PENDING" | "APPROVED" | "REJECTED" | "EXPIRED";
@@ -1285,6 +1302,9 @@ export const api = {
   /** Permanently deletes every archived task. Returns how many were deleted. */
   deleteArchivedTasks: () => fetchWithAuth<{ deleted: number }>("/api/v1/tasks/archived/delete", { method: "POST" }),
   getTaskEvents: (id: string, opts?: ReqOpts) => fetchList<TaskEvent>(`/api/v1/tasks/${id}/events`, opts),
+  streamTaskEvents: (id: string, after: number, wait = 20, opts?: ReqOpts) =>
+    fetchWithAuth<TaskEventStreamResponse>(`/api/v1/tasks/${id}/events?after=${after}&wait=${wait}`, opts),
+  getWorkforceBoard: (opts?: ReqOpts) => fetchWithAuth<WorkforceBoard>("/api/v1/workforce/board", opts),
   getTaskAttempts: (id: string, opts?: ReqOpts) => fetchList<TaskAttempt>(`/api/v1/tasks/${id}/attempts`, opts),
 
   // Orchestrator

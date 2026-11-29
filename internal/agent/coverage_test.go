@@ -105,6 +105,7 @@ var routeTools = map[string]string{
 	"POST /api/v1/alumni/search-query":                "linkedin_search_queries",
 	"GET /api/v1/roadblocks":                          "answer_roadblock",
 	"POST /api/v1/roadblocks/{id}/respond":            "answer_roadblock",
+	"GET /api/v1/workforce/board":                     "workforce_board",
 }
 
 // routeExcluded are owner-facing routes with no chat tool, each with the reason. Keep it short.

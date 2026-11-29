@@ -122,6 +122,9 @@ func (r *mockTaskRepoForTasksTest) InsertTaskEventsBatch(context.Context, uuid.U
 func (r *mockTaskRepoForTasksTest) GetEventsAfterSeq(context.Context, uuid.UUID, int64, int) ([]*domain.TaskEvent, error) {
 	return nil, nil
 }
+func (r *mockTaskRepoForTasksTest) GetLatestEventsForTasks(context.Context, []uuid.UUID) (map[uuid.UUID]*domain.TaskEvent, error) {
+	return nil, nil
+}
 func (r *mockTaskRepoForTasksTest) UnblockTaskIfEligible(context.Context, uuid.UUID) (bool, error) {
 	return false, nil
 }

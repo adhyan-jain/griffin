@@ -239,6 +239,9 @@ func NewServer(deps ServerDependencies) *Server {
 	mux.Handle("GET /api/v1/tasks/{id}/events", userAuth(http.HandlerFunc(taskHandler.GetTaskEvents)))
 	mux.Handle("GET /api/v1/tasks/{id}/attempts", userAuth(http.HandlerFunc(taskHandler.GetTaskAttempts)))
 
+	workforceHandler := handlers.NewWorkforceHandler(deps.TaskRepo, deps.TaskQualityRepo)
+	mux.Handle("GET /api/v1/workforce/board", userAuth(http.HandlerFunc(workforceHandler.GetBoard)))
+
 	if deps.ReportRepo != nil {
 		rh := handlers.NewReportHandler(deps.ReportRepo)
 		if deps.TaskQualityRepo != nil {
