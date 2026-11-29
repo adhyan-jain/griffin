@@ -19,6 +19,71 @@ fun parseVoiceReply(body: String): VoiceReply {
     return VoiceReply(d.optString("kind", "conversation"), d.optString("reply", ""), d.optBoolean("handoff", false), d.optString("manager_name", "JJ"), d.optString("fallback").ifEmpty { null }, d.optString("confirm_token").ifEmpty { null }, d.optString("draft").ifEmpty { null })
 }
 
+/** A pending approval item returned by GET /api/v1/approvals?status=PENDING. */
+data class ApprovalItem(
+    val id: String,
+    val taskId: String,
+    val actionType: String,
+    val summary: String,
+    val recipient: String = "",
+)
+
+/** An open roadblock item returned by GET /api/v1/roadblocks. */
+data class RoadblockItem(
+    val id: String,
+    val taskId: String,
+    val question: String,
+    val options: List<String>,
+    val allowsCustomInput: Boolean,
+)
+
+/** Parses GET /api/v1/approvals response (a pure function, tested without a phone). */
+fun parseApprovals(body: String): List<ApprovalItem> {
+    val root = JSONObject(body)
+    val arr = root.optJSONArray("data") ?: JSONArray()
+    return (0 until arr.length()).mapNotNull { i ->
+        val o = arr.optJSONObject(i) ?: return@mapNotNull null
+        val id = o.optString("id")
+        if (id.isBlank()) return@mapNotNull null
+        val payload = o.optJSONObject("action_payload")
+            ?: runCatching { JSONObject(o.optString("action_payload")) }.getOrNull()
+        val recipient = payload?.optString("to").orEmpty()
+            .ifEmpty { payload?.optString("recipient").orEmpty() }
+            .ifEmpty { payload?.optString("recipient_name").orEmpty() }
+            .ifEmpty { payload?.optString("company").orEmpty() }
+        ApprovalItem(
+            id = id,
+            taskId = o.optString("task_id"),
+            actionType = o.optString("action_type"),
+            summary = o.optString("summary"),
+            recipient = recipient,
+        )
+    }
+}
+
+/** Parses GET /api/v1/roadblocks response (a pure function, tested without a phone). */
+fun parseRoadblocks(body: String): List<RoadblockItem> {
+    val root = JSONObject(body)
+    val d = root.optJSONObject("data") ?: root
+    val arr = d.optJSONArray("roadblocks") ?: JSONArray()
+    return (0 until arr.length()).mapNotNull { i ->
+        val o = arr.optJSONObject(i) ?: return@mapNotNull null
+        val id = o.optString("id")
+        if (id.isBlank()) return@mapNotNull null
+        val optsArr = o.optJSONArray("options") ?: JSONArray()
+        val opts = (0 until optsArr.length()).mapNotNull { j ->
+            optsArr.optString(j).takeIf { it.isNotBlank() }
+        }
+        RoadblockItem(
+            id = id,
+            taskId = o.optString("task_id"),
+            question = o.optString("question"),
+            options = opts,
+            allowsCustomInput = o.optBoolean("allows_custom_input", true),
+        )
+    }
+}
+
 /** Parses one page of the notification outbox (a pure function, so it is tested without a phone). */
 fun parseOutboxPage(body: String): com.griffin.assistant.core.OutboxPage {
     val root = JSONObject(body)
@@ -360,6 +425,35 @@ class ApiClient(private val store: SecretStore, private val prefs: android.conte
     fun ackOutbox(ids: List<String>) {
         if (ids.isEmpty()) return
         api("POST", "/api/v1/notifications/ack", JSONObject().put("ids", JSONArray(ids)))
+    }
+
+    /** Lists pending approvals so voice-guided approval can read them. */
+    fun listPendingApprovals(): List<ApprovalItem> =
+        parseApprovals(api("GET", "/api/v1/approvals?status=PENDING"))
+
+    /** Lists open roadblocks so notifications can render up to 3 option buttons. */
+    fun listOpenRoadblocks(): List<RoadblockItem> =
+        parseRoadblocks(api("GET", "/api/v1/roadblocks"))
+
+    /**
+     * Decides an approval from a notification action or voice command.
+     * If [approved] is true and [editedText] is non-blank, edits the approval text first via PATCH.
+     */
+    fun decideApproval(id: String, approved: Boolean, editedText: String? = null) {
+        if (approved && !editedText.isNullOrBlank()) {
+            api("PATCH", "/api/v1/approvals/$id", JSONObject().put("text", editedText.trim()))
+        }
+        val decision = if (approved) "APPROVE" else "REJECT"
+        api("POST", "/api/v1/approvals/$id/respond", JSONObject().put("decision", decision))
+    }
+
+    /** Answers an open roadblock from a notification action or reply. */
+    fun respondRoadblock(id: String, answer: String, via: String = "android") {
+        api(
+            "POST",
+            "/api/v1/roadblocks/$id/respond",
+            JSONObject().put("answer", answer.trim()).put("via", via),
+        )
     }
 
     /** Streams neural audio MP3 bytes for the given text. Returns null if unreachable. */

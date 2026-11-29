@@ -16,6 +16,7 @@ import android.net.Uri
 import android.os.IBinder
 import android.os.PowerManager
 import androidx.core.app.NotificationCompat
+import androidx.core.app.RemoteInput
 import androidx.core.content.ContextCompat
 import com.griffin.assistant.core.AEvent
 import com.griffin.assistant.core.AState
@@ -26,6 +27,7 @@ import com.griffin.assistant.core.Command
 import com.griffin.assistant.core.Commands
 import com.griffin.assistant.core.Effect
 import com.griffin.assistant.core.MessageBook
+import com.griffin.assistant.core.NotificationActions
 import com.griffin.assistant.core.OutboxNotice
 import com.griffin.assistant.core.OutboxPoller
 import com.griffin.assistant.core.notificationIdFor
@@ -46,6 +48,7 @@ class AssistantService : Service() {
     private lateinit var listener: Listener
     private lateinit var actions: Actions
     private lateinit var overlay: ListeningOverlay
+    private lateinit var voiceApproval: VoiceApproval
     private var name = "JJ"
     private var state = AState()
     private val history = ArrayList<Pair<String, String>>()
@@ -106,11 +109,15 @@ class AssistantService : Service() {
             { candidates ->
                 val primary = candidates.firstOrNull().orEmpty()
                 app.dlog("mic heard: $candidates")
+                if (::voiceApproval.isInitialized && voiceApproval.active && voiceApproval.onUtterance(primary)) {
+                    return@Listener
+                }
                 dispatch(AEvent.Heard(primary, System.currentTimeMillis(), name, candidates))
             },
             { status -> app.log("mic: $status") },
             { level -> if (app.mode == OrbView.Mode.Listening) app.showLevel(level) }
         )
+        voiceApproval = VoiceApproval(app, listener, ::refreshOutboxCursor, ::finished)
         if (ListenMode.wakeWord(this)) listener.start() else app.log("tap-only: the microphone stays off until you tap")
         refreshName()
         app.net.execute { try { if (app.api.signedIn) app.api.refreshAliases() } catch (_: Exception) {} }
@@ -131,6 +138,10 @@ class AssistantService : Service() {
             }
             // The owner changed how it wakes: turn the always-on microphone on or off to match.
             ACTION_APPLY_MODE -> if (::listener.isInitialized) { if (ListenMode.wakeWord(this)) listener.start() else listener.stop() }
+            NotificationActions.ACTION_LISTEN -> {
+                val entityId = intent.getStringExtra(NotificationActions.EXTRA_ENTITY_ID)
+                if (::voiceApproval.isInitialized) voiceApproval.start(entityId)
+            }
         }
         return START_STICKY
     }
@@ -253,6 +264,12 @@ class AssistantService : Service() {
         }
     }
 
+    private fun refreshOutboxCursor() {
+        val prefs = getSharedPreferences("griffin_outbox", Context.MODE_PRIVATE)
+        val page = app.api.fetchOutbox("latest")
+        prefs.edit().putLong("cursor", page.cursor).apply()
+    }
+
     private fun showNotice(n: OutboxNotice) {
         val open = if (n.actionUrl.startsWith("https://") || n.actionUrl.startsWith("http://")) {
             Intent(Intent.ACTION_VIEW, Uri.parse(n.actionUrl)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -271,7 +288,12 @@ class AssistantService : Service() {
                 app.dlog("wake lock acquire failed: ${e.message}")
             }
         }
-        val notif = NotificationCompat.Builder(this, "griffin_task_updates")
+        val roadblockOptions = if (n.kind == "roadblock") {
+            runCatching { app.api.listOpenRoadblocks().firstOrNull { it.id == n.entityId }?.options ?: emptyList() }.getOrDefault(emptyList())
+        } else {
+            emptyList()
+        }
+        val builder = NotificationCompat.Builder(this, "griffin_task_updates")
             .setSmallIcon(R.drawable.ic_stat_griffin)
             .setContentTitle(n.title.ifBlank { "Griffin" })
             .setContentText(n.body.take(250))
@@ -282,7 +304,42 @@ class AssistantService : Service() {
             .setPriority(if (n.priority == "HIGH") NotificationCompat.PRIORITY_MAX else NotificationCompat.PRIORITY_DEFAULT)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setCategory(if (n.kind == "approval") NotificationCompat.CATEGORY_REMINDER else NotificationCompat.CATEGORY_EVENT)
-            .build()
+
+        for (spec in NotificationActions.buildSpecs(n, roadblockOptions)) {
+            if (spec.action == NotificationActions.ACTION_LISTEN) {
+                val svcIntent = Intent(this, AssistantService::class.java).apply {
+                    action = spec.action
+                    putExtra(NotificationActions.EXTRA_ENTITY_ID, spec.entityId)
+                }
+                val actionPi = PendingIntent.getService(
+                    this,
+                    spec.requestCode,
+                    svcIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+                )
+                builder.addAction(0, spec.label, actionPi)
+            } else {
+                val rxIntent = Intent(this, ApprovalActionReceiver::class.java).apply {
+                    action = spec.action
+                    putExtra(NotificationActions.EXTRA_ENTITY_ID, spec.entityId)
+                    putExtra(NotificationActions.EXTRA_KIND, spec.kind)
+                    putExtra(NotificationActions.EXTRA_NOTIFICATION_ID, spec.notificationId)
+                    putExtra(NotificationActions.EXTRA_TITLE, n.title.ifBlank { "Griffin" })
+                    spec.optionValue?.let { putExtra(NotificationActions.EXTRA_OPTION_VALUE, it) }
+                }
+                val actionPi = PendingIntent.getBroadcast(this, spec.requestCode, rxIntent, spec.pendingIntentFlags)
+                val actionBuilder = NotificationCompat.Action.Builder(0, spec.label, actionPi)
+                if (spec.usesRemoteInput) {
+                    val ri = RemoteInput.Builder(NotificationActions.KEY_TEXT_REPLY)
+                        .setLabel(if (n.kind == "roadblock") "Answer…" else "Edit text…")
+                        .build()
+                    actionBuilder.addRemoteInput(ri)
+                }
+                builder.addAction(actionBuilder.build())
+            }
+        }
+
+        val notif = builder.build()
         (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).notify(id, notif)
     }
 
@@ -344,6 +401,10 @@ class AssistantService : Service() {
     // ---- what the owner asked ---------------------------------------------------------------------------------
 
     private fun handle(heard: String) {
+        if (VoiceApprovalParser.isReadApprovalsTrigger(heard)) {
+            voiceApproval.start()
+            return
+        }
         // The owner's aliases ("mummy" means "mom") are understood by what the phone does itself. Anything it does not
         // recognise goes to Griffin as said, and the server applies the aliases again.
         val request = heard

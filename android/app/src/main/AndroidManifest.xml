@@ -65,6 +65,10 @@
             android:stopWithTask="false"
             android:foregroundServiceType="microphone" />
 
+        <receiver
+            android:name=".ApprovalActionReceiver"
+            android:exported="false" />
+
         <service
             android:name=".GriffinCallScreeningService"
             android:exported="true"
