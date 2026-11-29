@@ -18,6 +18,7 @@ import (
 	"github.com/griffin/core/internal/hands/desktop"
 	"github.com/griffin/core/internal/hands/shell"
 	"github.com/griffin/core/internal/hands/whatsapp"
+	"github.com/griffin/core/internal/hostknowledge"
 	"github.com/griffin/core/internal/policy"
 	"github.com/griffin/core/internal/system1"
 	"github.com/griffin/core/internal/worker"
@@ -47,7 +48,9 @@ type Executor struct {
 	Browser *BrowserService
 	// LinkedIn scans the owner's LinkedIn feed into the shared Internships list; nil when not set up.
 	LinkedIn *LinkedInService
-	Logger   *slog.Logger
+	// KnowledgeSearch queries the local SQLite FTS5 knowledge base on the laptop host.
+	KnowledgeSearch func(ctx context.Context, query string, k int) ([]hostknowledge.Snippet, error)
+	Logger          *slog.Logger
 }
 
 // Name implements worker.TaskExecutor.
@@ -101,6 +104,11 @@ func (e *Executor) Execute(ctx context.Context, task *domain.Task) (*worker.Exec
 		return fail(err, false)
 	} else if wa != nil {
 		return e.runWeb(ctx, task, wa)
+	}
+	if ks, err := domain.ParseKnowledgeSearch(task.InputPayload); err != nil {
+		return fail(err, false)
+	} else if ks != nil {
+		return e.runKnowledgeSearch(ctx, ks)
 	}
 	act, derived, err := e.messagingAction(ctx, task)
 	if err != nil {
@@ -429,4 +437,34 @@ func (e *Executor) runShell(ctx context.Context, task *domain.Task, sa *domain.S
 	}
 	raw, _ := json.Marshal(map[string]any{"status": "done", "op": sa.Op, "text": text})
 	return &worker.ExecutionResult{ExecutionID: uuid.New(), ProviderName: "hands-shell", Status: "SUCCESS", Output: raw, TextOutput: text}, nil
+}
+
+func (e *Executor) runKnowledgeSearch(ctx context.Context, ks *domain.KnowledgeSearchAction) (*worker.ExecutionResult, error) {
+	if e.KnowledgeSearch == nil {
+		return fail(errors.New("local knowledge index is not configured on this host"), false)
+	}
+	hits, err := e.KnowledgeSearch(ctx, ks.Query, ks.K)
+	if err != nil {
+		return fail(err, false)
+	}
+	var sb strings.Builder
+	for i, h := range hits {
+		fmt.Fprintf(&sb, "%d. [%s] %s: %s\n", i+1, h.Kind, h.Path, strings.TrimSpace(h.Snippet))
+	}
+	summary := strings.TrimSpace(sb.String())
+	if summary == "" {
+		summary = "No matching snippets found."
+	}
+	raw, _ := json.Marshal(map[string]any{
+		"status":   "done",
+		"snippets": hits,
+		"response": summary,
+	})
+	return &worker.ExecutionResult{
+		ExecutionID:  uuid.New(),
+		ProviderName: "hands-knowledge",
+		Status:       "SUCCESS",
+		Output:       raw,
+		TextOutput:   summary,
+	}, nil
 }

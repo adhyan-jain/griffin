@@ -80,6 +80,9 @@ type Deps struct {
 	Roadblocks RoadblockAPI
 	// MemoryDocs manages the soul/user/memory Markdown triad.
 	MemoryDocs MemoryDocsAPI
+	// Covers checks if a live host covers required capabilities; KnowledgeSearch queries local knowledge.db directly if set.
+	Covers          func(ctx context.Context, user uuid.UUID, required []string) bool
+	KnowledgeSearch KnowledgeSearchFn
 }
 
 // decode reads tool arguments strictly: an unknown field is an error the model can correct.
@@ -164,6 +167,9 @@ func NewTools(d Deps) []*Tool {
 	}
 	if d.MemoryDocs != nil {
 		ts = append(ts, readMemoryDoc(d), editMemoryDoc(d))
+	}
+	if d.KnowledgeSearch != nil || (d.Tasks != nil && d.Covers != nil) {
+		ts = append(ts, knowledgeSearchTool(d))
 	}
 	ts = append(ts, newMoreTools(d)...)
 	return append(ts, readMore(), startJob(d))

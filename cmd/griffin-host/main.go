@@ -44,6 +44,7 @@ import (
 	"github.com/griffin/core/internal/hands/shell"
 	"github.com/griffin/core/internal/hands/web"
 	"github.com/griffin/core/internal/hostagent"
+	"github.com/griffin/core/internal/hostknowledge"
 	"github.com/griffin/core/internal/provider/antigravity"
 	"github.com/griffin/core/internal/sandbox"
 	"github.com/griffin/core/internal/vault"
@@ -243,6 +244,29 @@ func run(logger *slog.Logger, check bool) error {
 		}
 		defer audit.Close()
 		handsExec.Gate = gateway.New(string(domain.HostKindLaptop), agent, audit)
+		kdbPath := filepath.Join(stateDir(), "knowledge.db")
+		if kidx, kerr := hostknowledge.Open(kdbPath); kerr != nil {
+			logger.Warn("knowledge.db unavailable", "path", kdbPath, "error", kerr)
+		} else {
+			defer kidx.Close()
+			handsExec.KnowledgeSearch = kidx.Search
+			roots := []hostknowledge.WatchRoot{
+				{Dir: filepath.Join(stateDir(), "library"), Kind: "library"},
+			}
+			if home, herr := os.UserHomeDir(); herr == nil {
+				roots = append(roots, hostknowledge.WatchRoot{
+					Dir:  filepath.Join(home, "Documents", "Griffin", "notes"),
+					Kind: "note",
+				})
+			}
+			for role, rel := range domain.ResumeFiles {
+				roots = append(roots, hostknowledge.WatchRoot{Dir: rel, Kind: "resume:" + role})
+			}
+			go func() {
+				_ = kidx.Watch(ctx, roots)
+			}()
+			logger.Info("local knowledge.db FTS5 index enabled", "path", kdbPath)
+		}
 		if wa != nil {
 			logger.Info("WhatsApp hands enabled", "drivers", wa.messenger.Names())
 		}

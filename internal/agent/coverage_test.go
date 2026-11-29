@@ -209,6 +209,7 @@ func fullDeps() Deps {
 		PermissionMemory: &policy.Memory{},
 		Roadblocks:       anyRoadblocks{},
 		MemoryDocs:       anyMemoryDocs{},
+		Covers:           func(context.Context, uuid.UUID, []string) bool { return true },
 		More: MoreDeps{
 			People: anyPeople{}, Holder: anyHolder{}, Importer: anyImporter{}, VIT: anyVIT{}, Outreach: anyOutreach{}, Drafter: anyDrafter{},
 			Library: anyLibrary{}, Hosts: anyHosts{}, Profile: anyProfile{}, Aliases: anyAliases{}, Policy: anyPolicy{}, Notifications: anyNotes{},

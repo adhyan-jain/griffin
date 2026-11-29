@@ -65,10 +65,12 @@ func buildChatAgent(cfg *config.Config, repoDB database.Querier, engine *service
 	if extras.MemoryDocs != nil {
 		deps.MemoryDocs = extras.MemoryDocs
 	}
-	laptopTools := agent.NewLaptopTools(agent.LaptopDeps{Tasks: engine, Covers: func(ctx context.Context, user uuid.UUID, required []string) bool {
+	covers := func(ctx context.Context, user uuid.UUID, required []string) bool {
 		hosts, err := hostRepo.ListHosts(ctx, user)
 		return err == nil && domain.AnyHostCovers(hosts, required, time.Now().UTC())
-	}})
+	}
+	deps.Covers = covers
+	laptopTools := agent.NewLaptopTools(agent.LaptopDeps{Tasks: engine, Covers: covers})
 	tools, err := agent.NewRegistry(append(agent.NewTools(deps), laptopTools...)...)
 	if err != nil {
 		panic("agent tools: " + err.Error()) // a duplicate or incomplete tool is a coding error
