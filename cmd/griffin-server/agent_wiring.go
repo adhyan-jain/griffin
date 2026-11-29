@@ -65,6 +65,9 @@ func buildChatAgent(cfg *config.Config, repoDB database.Querier, engine *service
 	if extras.MemoryDocs != nil {
 		deps.MemoryDocs = extras.MemoryDocs
 	}
+	if extras.UsageRepo != nil {
+		deps.Usage = extras.UsageRepo
+	}
 	covers := func(ctx context.Context, user uuid.UUID, required []string) bool {
 		hosts, err := hostRepo.ListHosts(ctx, user)
 		return err == nil && domain.AnyHostCovers(hosts, required, time.Now().UTC())

@@ -83,6 +83,8 @@ type Deps struct {
 	// Covers checks if a live host covers required capabilities; KnowledgeSearch queries local knowledge.db directly if set.
 	Covers          func(ctx context.Context, user uuid.UUID, required []string) bool
 	KnowledgeSearch KnowledgeSearchFn
+	// Usage summarizes task_usage telemetry across engines.
+	Usage UsageReader
 }
 
 // decode reads tool arguments strictly: an unknown field is an error the model can correct.
@@ -170,6 +172,9 @@ func NewTools(d Deps) []*Tool {
 	}
 	if d.KnowledgeSearch != nil || (d.Tasks != nil && d.Covers != nil) {
 		ts = append(ts, knowledgeSearchTool(d))
+	}
+	if d.Usage != nil {
+		ts = append(ts, usageReportTool(d))
 	}
 	ts = append(ts, newMoreTools(d)...)
 	return append(ts, readMore(), startJob(d))

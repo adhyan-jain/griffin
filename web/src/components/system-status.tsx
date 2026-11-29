@@ -1,10 +1,10 @@
 "use client";
 
-import { useState, useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { RefreshCw } from "lucide-react";
 import { createPoller, type Poller } from "@/lib/poll";
-import { api, SYSTEM_COMPONENTS, type ComponentState, type SystemStatus } from "@/lib/api";
-import { overallState, STATE_LABEL, type OverallState } from "@/lib/system-status";
+import { api, SYSTEM_COMPONENTS, type ComponentState, type EngineUsage, type SystemStatus, type UsageReport } from "@/lib/api";
+import { formatFlopsEst, overallState, STATE_LABEL, type OverallState } from "@/lib/system-status";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
@@ -114,6 +114,57 @@ export function SystemStatusList({ status, loading, onRefresh }: { status: Syste
         })}
       </ul>
       <p className="text-xs text-muted-foreground">Checked {timeAgo(status.generated_at)}</p>
+      <EnginesCard />
+    </div>
+  );
+}
+
+export function EnginesCard({ initial }: { initial?: UsageReport | null }) {
+  const [report, setReport] = useState<UsageReport | null>(initial ?? null);
+
+  useEffect(() => {
+    if (initial !== undefined) return;
+    let alive = true;
+    api
+      .getUsage(1)
+      .then((r) => {
+        if (alive) setReport(r);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [initial]);
+
+  if (!report) return null;
+
+  return (
+    <div className="rounded-lg border p-3 text-xs" data-testid="engines-card">
+      <div className="mb-2 flex items-center justify-between">
+        <h3 className="font-medium text-foreground">Engines (last 24 h)</h3>
+        <span className="text-muted-foreground tabular-nums">{report.totals.turns} turns</span>
+      </div>
+      {report.by_engine.length === 0 ? (
+        <p className="text-muted-foreground">No engine telemetry recorded in the last 24 hours.</p>
+      ) : (
+        <ul className="space-y-1.5">
+          {report.by_engine.map((e: EngineUsage) => {
+            const flops = e.engine === "ollama" ? formatFlopsEst(e.flops_est) : null;
+            return (
+              <li key={e.engine} className="flex flex-wrap items-center justify-between gap-2 rounded bg-muted/40 px-2 py-1">
+                <span className="font-mono font-medium">{e.engine}</span>
+                <span className="text-muted-foreground tabular-nums">
+                  {e.turns}t · {(e.input_tokens + e.output_tokens).toLocaleString()} tok · {(e.duration_ms / 1000).toFixed(1)}s
+                  {e.vram_peak_mb ? ` · ${e.vram_peak_mb}MB VRAM` : ""}
+                  {e.energy_j ? ` · ${e.energy_j.toFixed(0)}J` : ""}
+                  {flops ? ` · ${flops}` : ""}
+                  {e.cost_usd > 0 ? ` · $${e.cost_usd.toFixed(4)}` : ""}
+                </span>
+              </li>
+            );
+          })}
+        </ul>
+      )}
     </div>
   );
 }

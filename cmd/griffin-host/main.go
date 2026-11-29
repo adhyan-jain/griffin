@@ -45,6 +45,7 @@ import (
 	"github.com/griffin/core/internal/hands/web"
 	"github.com/griffin/core/internal/hostagent"
 	"github.com/griffin/core/internal/hostknowledge"
+	"github.com/griffin/core/internal/localllm"
 	"github.com/griffin/core/internal/provider/antigravity"
 	"github.com/griffin/core/internal/sandbox"
 	"github.com/griffin/core/internal/vault"
@@ -149,6 +150,10 @@ func run(logger *slog.Logger, check bool) error {
 	// Advertised only when agy is on PATH, griffin-mcp is installed, and griffin is registered in agy's MCP config.
 	if execKind == "agy" && checkJJBrainSupported(logger) {
 		backedCapabilities[domain.HostCapJJBrain] = true
+	}
+	ollamaURL := envOr("OLLAMA_URL", localllm.DefaultBaseURL)
+	if localllm.Available(context.Background(), ollamaURL) {
+		backedCapabilities[domain.HostCapLocalLLM] = true
 	}
 	caps, err := parseCapabilities(envOr("HOST_CAPABILITIES", domain.HostCapAgent), execKind == "mock")
 	if err != nil {
@@ -266,6 +271,10 @@ func run(logger *slog.Logger, check bool) error {
 				_ = kidx.Watch(ctx, roots)
 			}()
 			logger.Info("local knowledge.db FTS5 index enabled", "path", kdbPath)
+		}
+		if backedCapabilities[domain.HostCapLocalLLM] {
+			handsExec.LocalLLM = localllm.NewClient(ollamaURL, envOr("OLLAMA_MODEL", localllm.DefaultModel))
+			logger.Info("local Ollama GPU tier enabled", "url", ollamaURL, "model", handsExec.LocalLLM.Model)
 		}
 		if wa != nil {
 			logger.Info("WhatsApp hands enabled", "drivers", wa.messenger.Names())

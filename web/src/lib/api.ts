@@ -93,6 +93,24 @@ export interface WorkforceBoard {
   };
 }
 
+export interface EngineUsage {
+  engine: string;
+  turns: number;
+  input_tokens: number;
+  output_tokens: number;
+  duration_ms: number;
+  vram_peak_mb?: number | null;
+  energy_j?: number | null;
+  flops_est?: number | null;
+  cost_usd: number;
+}
+
+export interface UsageReport {
+  days: number;
+  by_engine: EngineUsage[];
+  totals: EngineUsage;
+}
+
 export interface MemoryDoc {
   kind: "soul" | "user" | "memory";
   content: string;
@@ -1314,6 +1332,7 @@ export const api = {
   streamTaskEvents: (id: string, after: number, wait = 20, opts?: ReqOpts) =>
     fetchWithAuth<TaskEventStreamResponse>(`/api/v1/tasks/${id}/events?after=${after}&wait=${wait}`, opts),
   getWorkforceBoard: (opts?: ReqOpts) => fetchWithAuth<WorkforceBoard>("/api/v1/workforce/board", opts),
+  getUsage: (days = 1, opts?: ReqOpts) => fetchWithAuth<UsageReport>(`/api/v1/usage?days=${days}`, opts),
   getMemoryDoc: (kind: MemoryDoc["kind"], opts?: ReqOpts) => fetchWithAuth<MemoryDoc>(`/api/v1/memory/${kind}`, opts),
   saveMemoryDoc: (kind: MemoryDoc["kind"], content: string, baseVersion: number) =>
     fetchWithAuth<{ kind: MemoryDoc["kind"]; version: number; updated_at: string }>(`/api/v1/memory/${kind}`, {

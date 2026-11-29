@@ -89,6 +89,8 @@ type ServerDependencies struct {
 	Dsa *service.DsaCoach
 	// MemoryDocs manages the soul/user/memory Markdown triad; nil leaves memory routes off.
 	MemoryDocs *service.MemoryDocsService
+	// UsageRepo aggregates task_usage telemetry across engines; nil leaves GET /api/v1/usage off.
+	UsageRepo repository.UsageRepository
 	// ProfileRepo holds the owner's settings (the manager's name).
 	ProfileRepo repository.ProfileRepository
 	// Agent answers chat with typed tools (and serves Undo); nil leaves chat on the old path.
@@ -295,6 +297,10 @@ func NewServer(deps ServerDependencies) *Server {
 		mux.Handle("PUT /api/v1/memory/{kind}", userAuth(http.HandlerFunc(mh.Put)))
 		mux.Handle("GET /api/v1/memory/{kind}/versions", userAuth(http.HandlerFunc(mh.ListVersions)))
 		mux.Handle("GET /api/v1/memory/{kind}/versions/{v}", userAuth(http.HandlerFunc(mh.GetVersion)))
+	}
+	if deps.UsageRepo != nil {
+		uh := handlers.NewUsageHandler(deps.UsageRepo)
+		mux.Handle("GET /api/v1/usage", userAuth(http.HandlerFunc(uh.GetUsage)))
 	}
 
 	approvalHandler := handlers.NewApprovalHandler(deps.Engine, deps.ApprovalRepo, deps.Wakeup)

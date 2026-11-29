@@ -1316,5 +1316,27 @@ This document is the canonical ledger of all architectural, product, engineering
   4. **Durable Serverless Operations**: Briefings and watchdog follow-ups execute during scheduler ticks (`POST /api/v1/scheduler/tick`) driven by AWS EventBridge/cron, operating serverlessly on PostgreSQL state without requiring an active 24/7 EC2 runner.
 - **Why**: Bridges the real runtime gaps so Griffin functions as an active, vigilant personal operator while maintaining absolute safety over legal and sensitive outward actions.
 
+### ADR-145: System-1 decisions, local typed classifiers, and Ollama local GPU tier
+- **Status**: Accepted & Implemented (`internal/system1/`, `internal/localllm/`, `internal/repository/usage_repo.go`, `internal/api/handlers/usage.go`, `migrations/000029`).
+- **Decision**:
+  1. **System-1 Local Classifiers**: Intent routing, deterministic tool-use safety gating, output completion scoring (`task_quality`), and 5-class inbound email triage run locally in pure Go without paid per-token API calls.
+  2. **Hosted Jev Opt-In**: Hosted escalation remains disabled by default (`JEV_ENABLED=false`) and strictly capped by `JEV_MONTHLY_USD_CAP`.
+  3. **Local Ollama GPU Tier & Telemetry**: Laptop hosts with Ollama and >= 6 GB VRAM advertise `local_llm` for bounded ops (`extract`, `format_json` with schema validation, `spellcheck`, `summarize_short`). Every engine call records `task_usage` telemetry (tokens, duration, VRAM peak, energy, estimated FLOPs, and cost) exposed at `GET /api/v1/usage?days=` and in the web Engines card.
+
+### ADR-146: Adaptive permission memory, transparent memory triad, and local knowledge index
+- **Status**: Accepted & Implemented (`internal/policy/memory.go`, `internal/service/memory_docs.go`, `internal/hostknowledge/`, `web/src/app/memory/page.tsx`).
+- **Decision**:
+  1. **Adaptive Permission Memory**: Tracks per-key approval/edit history in `permission_memory`; suggests scoped `Auto` rules after 5 consecutive unedited approvals with 0 denials in 30 days (owner-accept only).
+  2. **Memory Triad (`SOUL.md`, `USER.md`, `MEMORY.md`)**: Stored per owner in `memory_docs` under forced RLS with immutable `memory_doc_versions`, optimistic `base_version` locking, optional S3 backups, `MEMORY.md` <-> `agent_memory` sync, and brain context injection.
+  3. **Local Knowledge Index**: Pure Go SQLite FTS5 (`modernc.org/sqlite`) at `~/.griffin-host/knowledge.db` with `fsnotify` updates and strict exclusion of encrypted vault and secret paths.
+
+### ADR-147: Git worktree sandboxes, interactive roadblocks, long-poll streaming, and mobile/Kanban control
+- **Status**: Accepted & Implemented (`internal/hands/shell/worktree.go`, `internal/service/roadblocks.go`, `internal/api/handlers/task_events.go`, `internal/api/handlers/workforce.go`, `web/src/app/workforce/page.tsx`, `web/src/components/live-console.tsx`, `android/`).
+- **Decision**:
+  1. **Worktree Sandboxes**: Coding tasks operate in isolated git worktrees with `push_worktree` diff artifacts, keeping the owner's working tree clean.
+  2. **Interactive Roadblocks**: Tasks needing clarification transition to `BLOCKED_AWAITING_INPUT` (`ask_owner` / `answer_roadblock`) and resume on web or Android reply.
+  3. **Long-Poll Streaming & Workforce Kanban**: Host/worker event batching with secret redaction feeds `GET /api/v1/tasks/{id}/events?after=&wait=` (<= 20s for API Gateway/Lambda) and `GET /api/v1/workforce/board` + the Live Console drawer.
+  4. **Android Actions & Voice Approval**: One-tap notification actions (`Approve`, `Decline`, `Reply` via `RemoteInput`, roadblock options) and wake-word/notification `VoiceApproval` with an 8-second silence timeout.
+
 
 

@@ -301,4 +301,16 @@ Phase 4 grounded Griffin's document and artifact storage in enterprise cloud obj
   - **JARVIS-Quality Neural Voice & Interruption (`service.TTSService`, `handlers.TTSHandler`, Android `Speaker`)**: Provider-based neural TTS with auditioned masculine personas (`en-GB-RyanNeural`, `en-US-GuyNeural`, `en-US-ChristopherNeural`), sub-10ms SHA-256 audio caching, Bluetooth earbud and speaker routing, and immediate priority audio interruption for critical alerts.
 - **Verification**: Verified end-to-end with automated test scenarios in `tests/epoch15_scenarios_test.go` (`TestScenario1_RecruiterAssessmentEndToEnd`, `TestScenario2_JobDiscoveryAndApplicationPolicyEndToEnd`, `TestScenario3_AttentionInterruptionAndNeuralVoiceEndToEnd`) and Android JVM test suite.
 
+### Griffin v2 RFC (Phases 0–3)
+- **Phase 0 (External Brain Fallback Chain)**: `jj_brain` host capability, `host_not_before` routing, worker tool proxy (`POST /api/v1/workers/agent/tools/{name}`), and `agy` JJTurn mode with native shell disabled.
+- **Phase 1 (Safety Gate, Approvals, Outreach)**: Deterministic System-1 safety gate, adaptive `permission_memory` auto-rules, digest-bound email attachments, one-shot outreach drafters, and approvals keyboard hotkeys + sentence diff UI.
+- **Phase 2 (System-1 Router/Scorer, Worktrees, Roadblocks, Inbound Triage)**: Local TF-IDF/linear System-1 router & completion scorer, scorecard long-poll stream, git worktree sandboxes (`push_worktree`), `BLOCKED_AWAITING_INPUT` roadblocks + dialog, and 5-class inbound email triage with IST deadlines.
+- **Phase 3 (Workforce Board, Streaming, Mobile, Memory Triad, Knowledge, Ollama)**:
+  - Batched `task_events` ingest with secret redaction and <=20s long-poll streaming.
+  - 5-column Workforce Kanban (`/workforce`) and `LiveConsole` drawer.
+  - Android notification actions (`ApprovalActionReceiver`, `RemoteInput` reply, roadblock options) and `VoiceApproval` with 8s timeout.
+  - Versioned `SOUL.md` / `USER.md` / `MEMORY.md` triad with `agent_memory` sync, brain turn injection, and `/memory` editor/diff UI.
+  - Pure Go SQLite FTS5 `knowledge.db` (`internal/hostknowledge`) + `knowledge_search` tool (excluding vault/secrets).
+  - Ollama `local_llm` tier with schema validation and `task_usage` telemetry + Engines dashboard card.
+
 

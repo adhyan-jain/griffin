@@ -171,3 +171,13 @@ make migrate-down
    - Always update `decisions.md` when introducing new architectural rules or patterns.
    - Always update `evolution.md` when a pivot or implementation discovery occurs.
    - Keep `docs/PRD.md` (section 4, what is built) synchronized with actual test results.
+
+---
+
+## 8. Griffin v2 Agent Capabilities & Tools
+- **Workforce & Streaming**: `workforce_board` (`GET /api/v1/workforce/board`), `task_history` (`GET /api/v1/tasks/{id}/events`).
+- **Roadblocks**: `ask_owner` (background tasks), `answer_roadblock` (`POST /api/v1/roadblocks/{id}/respond`).
+- **Memory Triad**: `read_memory_doc` (`GET /api/v1/memory/{kind}`), `edit_memory_doc` (`PUT /api/v1/memory/{kind}` with Undo).
+- **Permission Memory**: `accept_permission_suggestion` (OwnerChat only).
+- **Worktrees & Knowledge**: `push_worktree`, `knowledge_search` (local SQLite FTS5 `knowledge.db` on laptop, excluding vault/secrets).
+- **Telemetry**: `usage_report` (`GET /api/v1/usage?days=`).

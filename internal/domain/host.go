@@ -41,6 +41,8 @@ const (
 	HostCapPhoneUI = "phone_ui"
 	// HostCapJJBrain runs JJ chat turns through Antigravity with Griffin tools over MCP (ADR-145 / RFC P0.1).
 	HostCapJJBrain = "jj_brain"
+	// HostCapLocalLLM runs small structured tasks on a local Ollama GPU tier (ADR-145 / RFC Step 3.6).
+	HostCapLocalLLM = "local_llm"
 )
 
 // AllHostCapabilities is the set of recognized host capabilities.
@@ -57,6 +59,7 @@ var AllHostCapabilities = map[string]bool{
 	HostCapDesktop:   true,
 	HostCapPhoneUI:   true,
 	HostCapJJBrain:   true,
+	HostCapLocalLLM:  true,
 }
 
 const (

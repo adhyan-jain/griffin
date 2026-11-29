@@ -19,6 +19,7 @@ import (
 	"github.com/griffin/core/internal/hands/shell"
 	"github.com/griffin/core/internal/hands/whatsapp"
 	"github.com/griffin/core/internal/hostknowledge"
+	"github.com/griffin/core/internal/localllm"
 	"github.com/griffin/core/internal/policy"
 	"github.com/griffin/core/internal/system1"
 	"github.com/griffin/core/internal/worker"
@@ -50,7 +51,9 @@ type Executor struct {
 	LinkedIn *LinkedInService
 	// KnowledgeSearch queries the local SQLite FTS5 knowledge base on the laptop host.
 	KnowledgeSearch func(ctx context.Context, query string, k int) ([]hostknowledge.Snippet, error)
-	Logger          *slog.Logger
+	// LocalLLM runs bounded extract/format_json/spellcheck/summarize_short tasks on local Ollama.
+	LocalLLM *localllm.Client
+	Logger   *slog.Logger
 }
 
 // Name implements worker.TaskExecutor.
@@ -109,6 +112,11 @@ func (e *Executor) Execute(ctx context.Context, task *domain.Task) (*worker.Exec
 		return fail(err, false)
 	} else if ks != nil {
 		return e.runKnowledgeSearch(ctx, ks)
+	}
+	if llmAct, err := domain.ParseLocalLLM(task.InputPayload); err != nil {
+		return fail(err, false)
+	} else if llmAct != nil {
+		return e.runLocalLLM(ctx, llmAct)
 	}
 	act, derived, err := e.messagingAction(ctx, task)
 	if err != nil {
@@ -466,5 +474,37 @@ func (e *Executor) runKnowledgeSearch(ctx context.Context, ks *domain.KnowledgeS
 		Status:       "SUCCESS",
 		Output:       raw,
 		TextOutput:   summary,
+	}, nil
+}
+
+func (e *Executor) runLocalLLM(ctx context.Context, act *domain.LocalLLMAction) (*worker.ExecutionResult, error) {
+	if e.LocalLLM == nil {
+		return fail(errors.New("local_llm is not configured on this host"), true)
+	}
+	res, err := e.LocalLLM.Run(ctx, act)
+	if err != nil {
+		return fail(err, true)
+	}
+	raw, _ := json.Marshal(map[string]any{
+		"status":   "done",
+		"engine":   "ollama",
+		"model":    res.Model,
+		"response": res.Output,
+		"usage": map[string]any{
+			"input_tokens":  res.InputTokens,
+			"output_tokens": res.OutputTokens,
+			"duration_ms":   res.DurationMS,
+			"vram_peak_mb":  res.VRAMPeakMB,
+			"energy_j":      res.EnergyJ,
+			"flops_est":     res.FLOPsEst,
+			"cost_usd":      0,
+		},
+	})
+	return &worker.ExecutionResult{
+		ExecutionID:  uuid.New(),
+		ProviderName: "ollama",
+		Status:       "SUCCESS",
+		Output:       raw,
+		TextOutput:   res.Output,
 	}, nil
 }

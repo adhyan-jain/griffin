@@ -110,6 +110,7 @@ var routeTools = map[string]string{
 	"PUT /api/v1/memory/{kind}":                       "edit_memory_doc",
 	"GET /api/v1/memory/{kind}/versions":              "read_memory_doc",
 	"GET /api/v1/memory/{kind}/versions/{v}":          "read_memory_doc",
+	"GET /api/v1/usage":                               "usage_report",
 }
 
 // routeExcluded are owner-facing routes with no chat tool, each with the reason. Keep it short.
@@ -210,6 +211,7 @@ func fullDeps() Deps {
 		Roadblocks:       anyRoadblocks{},
 		MemoryDocs:       anyMemoryDocs{},
 		Covers:           func(context.Context, uuid.UUID, []string) bool { return true },
+		Usage:            anyUsage{},
 		More: MoreDeps{
 			People: anyPeople{}, Holder: anyHolder{}, Importer: anyImporter{}, VIT: anyVIT{}, Outreach: anyOutreach{}, Drafter: anyDrafter{},
 			Library: anyLibrary{}, Hosts: anyHosts{}, Profile: anyProfile{}, Aliases: anyAliases{}, Policy: anyPolicy{}, Notifications: anyNotes{},

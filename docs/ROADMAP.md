@@ -21,6 +21,7 @@
 - **Onboarding wizard** in the web app, a Dockerfile for the server and web app (only the database is in `compose.yaml`).
 
 ## Before publishing
+- (Done) Epoch 12 (inbound triage, 5-class classifier, and IST deadline extraction) unblocked and implemented in Griffin v2 RFC Phase 2.6.
 - (Done) MIT LICENSE added.
 - (Done) AWS account ids, the instance id and the bucket name were removed from files and from git history; the infra scripts now take them from the environment.
 - Scan the full git history for secrets (gitleaks or trufflehog) and decide whether to publish a fresh-history repo. Rotate the Supabase database password that was pasted into a chat and the Vercel token in `web/.env.local`.

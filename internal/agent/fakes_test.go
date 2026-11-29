@@ -255,3 +255,9 @@ func (anyMemoryDocs) Save(context.Context, uuid.UUID, domain.MemoryDocKind, stri
 func (anyMemoryDocs) TriadForPrompt(context.Context, uuid.UUID) (string, string, string) {
 	return "", "", ""
 }
+
+type anyUsage struct{}
+
+func (anyUsage) Summarize(context.Context, uuid.UUID, int) (*domain.UsageReport, error) {
+	return &domain.UsageReport{Days: 1}, nil
+}

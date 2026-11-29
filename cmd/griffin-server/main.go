@@ -583,7 +583,8 @@ func main() {
 		}
 	}
 
-	chatAgent := buildChatAgent(cfg, repoDB, engine, approvalRepo, repository.NewPostgresScheduleRepository(repoDB), reminders, ownerProfiles, storageService, listingRepo, chatExtras{Research: researchEngine, ResearchRepo: researchRepo, Briefer: briefer, Dsa: dsaCoach, Roadblocks: roadblocks, MemoryDocs: memoryDocs}, permissionMemory)
+	usageRepo := repository.NewPostgresUsageRepository(repoDB)
+	chatAgent := buildChatAgent(cfg, repoDB, engine, approvalRepo, repository.NewPostgresScheduleRepository(repoDB), reminders, ownerProfiles, storageService, listingRepo, chatExtras{Research: researchEngine, ResearchRepo: researchRepo, Briefer: briefer, Dsa: dsaCoach, Roadblocks: roadblocks, MemoryDocs: memoryDocs, UsageRepo: usageRepo}, permissionMemory)
 	var server *api.Server
 	if runAPI {
 		// 10. HTTP API Server
@@ -623,6 +624,7 @@ func main() {
 			TaskQualityRepo:      taskQualityRepo,
 			Roadblocks:           roadblocks,
 			MemoryDocs:           memoryDocs,
+			UsageRepo:            usageRepo,
 			Dsa:                  dsaCoach,
 			Calls:                callsHandler,
 			Briefer:              briefer,

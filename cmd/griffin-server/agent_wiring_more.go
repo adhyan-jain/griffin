@@ -28,6 +28,7 @@ type chatExtras struct {
 	Dsa          *service.DsaCoach
 	Roadblocks   *service.Roadblocks
 	MemoryDocs   *service.MemoryDocsService
+	UsageRepo    repository.UsageRepository
 }
 
 // chatMoreDeps wires the second tool batch to the same repositories and services the HTTP handlers use.
