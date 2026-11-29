@@ -7,6 +7,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { useTheme } from "next-themes";
 import { toast } from "sonner";
 import {
+  BookOpen,
   Briefcase,
   FolderOpen,
   GraduationCap,
@@ -49,6 +50,7 @@ const SECONDARY: NavItem[] = [
   { href: "/", label: "Home", icon: LayoutDashboard },
   { href: "/alumni", label: "Alumni", icon: GraduationCap },
   { href: "/vault", label: "Library", icon: FolderOpen },
+  { href: "/memory", label: "Memory", icon: BookOpen },
   { href: "/devices", label: "Devices", icon: Laptop },
   { href: "/settings", label: "Settings", icon: Settings },
 ];

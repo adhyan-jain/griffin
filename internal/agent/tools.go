@@ -78,6 +78,8 @@ type Deps struct {
 	PermissionMemory *policy.Memory
 	// Roadblocks manages in-flight clarification questions for paused tasks.
 	Roadblocks RoadblockAPI
+	// MemoryDocs manages the soul/user/memory Markdown triad.
+	MemoryDocs MemoryDocsAPI
 }
 
 // decode reads tool arguments strictly: an unknown field is an error the model can correct.
@@ -159,6 +161,9 @@ func NewTools(d Deps) []*Tool {
 	}
 	if d.Roadblocks != nil {
 		ts = append(ts, askOwner(d), answerRoadblock(d))
+	}
+	if d.MemoryDocs != nil {
+		ts = append(ts, readMemoryDoc(d), editMemoryDoc(d))
 	}
 	ts = append(ts, newMoreTools(d)...)
 	return append(ts, readMore(), startJob(d))

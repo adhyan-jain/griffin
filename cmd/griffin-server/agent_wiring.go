@@ -62,6 +62,9 @@ func buildChatAgent(cfg *config.Config, repoDB database.Querier, engine *service
 	if extras.Roadblocks != nil {
 		deps.Roadblocks = extras.Roadblocks
 	}
+	if extras.MemoryDocs != nil {
+		deps.MemoryDocs = extras.MemoryDocs
+	}
 	laptopTools := agent.NewLaptopTools(agent.LaptopDeps{Tasks: engine, Covers: func(ctx context.Context, user uuid.UUID, required []string) bool {
 		hosts, err := hostRepo.ListHosts(ctx, user)
 		return err == nil && domain.AnyHostCovers(hosts, required, time.Now().UTC())
@@ -82,6 +85,7 @@ func buildChatAgent(cfg *config.Config, repoDB database.Querier, engine *service
 	return &agent.Agent{
 		Model: agent.GeminiModel{Client: model}, Store: pg, Registry: tools, Approvals: engine,
 		PermissionMemory: permMemory,
+		MemoryDocs:       extras.MemoryDocs,
 		Profile: func(ctx context.Context, user uuid.UUID) string {
 			p, err := owner.Latest(ctx, user)
 			if err != nil || p == nil {

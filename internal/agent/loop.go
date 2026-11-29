@@ -60,6 +60,8 @@ type Agent struct {
 	PermissionMemory *policy.Memory
 	// Profile returns the owner's profile text for the context; may be nil.
 	Profile func(ctx context.Context, userID uuid.UUID) string
+	// MemoryDocs supplies the soul/user/memory Markdown triad for prompt injection; may be nil.
+	MemoryDocs MemoryDocsAPI
 	// Summarize folds older turns into the conversation summary; nil keeps no summary.
 	Summarize func(ctx context.Context, previous string, turns []Turn) (string, error)
 	Now       func() time.Time

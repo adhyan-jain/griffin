@@ -243,3 +243,15 @@ func (e *env) run(msg string) (*Result, error) {
 func (e *env) runAs(msg string, o Origin) (*Result, error) {
 	return e.agent.Run(context.Background(), Input{UserID: e.user, ConversationID: e.conv, Message: msg, Origin: o})
 }
+
+type anyMemoryDocs struct{}
+
+func (anyMemoryDocs) Get(context.Context, uuid.UUID, domain.MemoryDocKind) (*domain.MemoryDoc, error) {
+	return &domain.MemoryDoc{}, nil
+}
+func (anyMemoryDocs) Save(context.Context, uuid.UUID, domain.MemoryDocKind, string, int, string) (*domain.MemoryDoc, error) {
+	return &domain.MemoryDoc{}, nil
+}
+func (anyMemoryDocs) TriadForPrompt(context.Context, uuid.UUID) (string, string, string) {
+	return "", "", ""
+}

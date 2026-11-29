@@ -27,6 +27,7 @@ type chatExtras struct {
 	Briefer      *service.Briefer
 	Dsa          *service.DsaCoach
 	Roadblocks   *service.Roadblocks
+	MemoryDocs   *service.MemoryDocsService
 }
 
 // chatMoreDeps wires the second tool batch to the same repositories and services the HTTP handlers use.

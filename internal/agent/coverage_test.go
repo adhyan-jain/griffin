@@ -106,6 +106,10 @@ var routeTools = map[string]string{
 	"GET /api/v1/roadblocks":                          "answer_roadblock",
 	"POST /api/v1/roadblocks/{id}/respond":            "answer_roadblock",
 	"GET /api/v1/workforce/board":                     "workforce_board",
+	"GET /api/v1/memory/{kind}":                       "read_memory_doc",
+	"PUT /api/v1/memory/{kind}":                       "edit_memory_doc",
+	"GET /api/v1/memory/{kind}/versions":              "read_memory_doc",
+	"GET /api/v1/memory/{kind}/versions/{v}":          "read_memory_doc",
 }
 
 // routeExcluded are owner-facing routes with no chat tool, each with the reason. Keep it short.
@@ -204,6 +208,7 @@ func fullDeps() Deps {
 		PhoneLive:        func(context.Context, uuid.UUID) bool { return true },
 		PermissionMemory: &policy.Memory{},
 		Roadblocks:       anyRoadblocks{},
+		MemoryDocs:       anyMemoryDocs{},
 		More: MoreDeps{
 			People: anyPeople{}, Holder: anyHolder{}, Importer: anyImporter{}, VIT: anyVIT{}, Outreach: anyOutreach{}, Drafter: anyDrafter{},
 			Library: anyLibrary{}, Hosts: anyHosts{}, Profile: anyProfile{}, Aliases: anyAliases{}, Policy: anyPolicy{}, Notifications: anyNotes{},

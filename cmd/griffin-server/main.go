@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -564,7 +565,25 @@ func main() {
 	}
 	engine.SetPermissionMemory(permissionMemory)
 
-	chatAgent := buildChatAgent(cfg, repoDB, engine, approvalRepo, repository.NewPostgresScheduleRepository(repoDB), reminders, ownerProfiles, storageService, listingRepo, chatExtras{Research: researchEngine, ResearchRepo: researchRepo, Briefer: briefer, Dsa: dsaCoach, Roadblocks: roadblocks}, permissionMemory)
+	memoryDocs := service.NewMemoryDocsService(repoDB)
+	if storageService != nil {
+		lists := &service.TrackerLists{Store: storageService}
+		memoryDocs.UserSeeder = lists.ProfileText
+		if prov := storageService.Provider(); prov != nil && storageService.Bucket() != "" {
+			memoryDocs.BackupToS3 = func(ctx context.Context, key string, data []byte) error {
+				_, err := prov.Upload(ctx, storage.UploadInput{
+					Bucket:      storageService.Bucket(),
+					Key:         key,
+					Body:        bytes.NewReader(data),
+					ContentType: "text/markdown; charset=utf-8",
+					Size:        int64(len(data)),
+				})
+				return err
+			}
+		}
+	}
+
+	chatAgent := buildChatAgent(cfg, repoDB, engine, approvalRepo, repository.NewPostgresScheduleRepository(repoDB), reminders, ownerProfiles, storageService, listingRepo, chatExtras{Research: researchEngine, ResearchRepo: researchRepo, Briefer: briefer, Dsa: dsaCoach, Roadblocks: roadblocks, MemoryDocs: memoryDocs}, permissionMemory)
 	var server *api.Server
 	if runAPI {
 		// 10. HTTP API Server
@@ -603,6 +622,7 @@ func main() {
 			ReportRepo:           repository.NewReportRepository(repoDB),
 			TaskQualityRepo:      taskQualityRepo,
 			Roadblocks:           roadblocks,
+			MemoryDocs:           memoryDocs,
 			Dsa:                  dsaCoach,
 			Calls:                callsHandler,
 			Briefer:              briefer,

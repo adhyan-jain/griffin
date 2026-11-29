@@ -100,6 +100,15 @@ export interface MemoryDoc {
   updated_at: string;
 }
 
+export interface MemoryDocVersion {
+  kind: "soul" | "user" | "memory";
+  version: number;
+  content: string;
+  edited_by: "owner" | "jj" | "seed";
+  s3_key?: string | null;
+  created_at: string;
+}
+
 export const PRIORITIES: { value: TaskPriority; label: string }[] = [
   { value: "CRITICAL_P0", label: "Critical" },
   { value: "HIGH_P1", label: "High" },
@@ -1305,6 +1314,18 @@ export const api = {
   streamTaskEvents: (id: string, after: number, wait = 20, opts?: ReqOpts) =>
     fetchWithAuth<TaskEventStreamResponse>(`/api/v1/tasks/${id}/events?after=${after}&wait=${wait}`, opts),
   getWorkforceBoard: (opts?: ReqOpts) => fetchWithAuth<WorkforceBoard>("/api/v1/workforce/board", opts),
+  getMemoryDoc: (kind: MemoryDoc["kind"], opts?: ReqOpts) => fetchWithAuth<MemoryDoc>(`/api/v1/memory/${kind}`, opts),
+  saveMemoryDoc: (kind: MemoryDoc["kind"], content: string, baseVersion: number) =>
+    fetchWithAuth<{ kind: MemoryDoc["kind"]; version: number; updated_at: string }>(`/api/v1/memory/${kind}`, {
+      method: "PUT",
+      body: JSON.stringify({ content, base_version: baseVersion }),
+    }),
+  listMemoryDocVersions: async (kind: MemoryDoc["kind"], opts?: ReqOpts): Promise<MemoryDocVersion[]> => {
+    const res = await fetchWithAuth<{ versions: MemoryDocVersion[] }>(`/api/v1/memory/${kind}/versions`, opts);
+    return res.versions ?? [];
+  },
+  getMemoryDocVersion: (kind: MemoryDoc["kind"], version: number, opts?: ReqOpts) =>
+    fetchWithAuth<MemoryDocVersion>(`/api/v1/memory/${kind}/versions/${version}`, opts),
   getTaskAttempts: (id: string, opts?: ReqOpts) => fetchList<TaskAttempt>(`/api/v1/tasks/${id}/attempts`, opts),
 
   // Orchestrator

@@ -87,6 +87,8 @@ type ServerDependencies struct {
 	Briefer handlers.BriefBuilder
 	// Dsa enables the DSA coach routes; nil leaves them off.
 	Dsa *service.DsaCoach
+	// MemoryDocs manages the soul/user/memory Markdown triad; nil leaves memory routes off.
+	MemoryDocs *service.MemoryDocsService
 	// ProfileRepo holds the owner's settings (the manager's name).
 	ProfileRepo repository.ProfileRepository
 	// Agent answers chat with typed tools (and serves Undo); nil leaves chat on the old path.
@@ -286,6 +288,13 @@ func NewServer(deps ServerDependencies) *Server {
 		mux.Handle("PUT /api/v1/dsa/settings", userAuth(http.HandlerFunc(dh.PutSettings)))
 		mux.Handle("POST /api/v1/dsa/sync", userAuth(http.HandlerFunc(dh.Sync)))
 		mux.Handle("POST /api/v1/dsa/{slug}/solved", userAuth(http.HandlerFunc(dh.MarkSolved)))
+	}
+	if deps.MemoryDocs != nil {
+		mh := handlers.NewMemoryDocsHandler(deps.MemoryDocs)
+		mux.Handle("GET /api/v1/memory/{kind}", userAuth(http.HandlerFunc(mh.Get)))
+		mux.Handle("PUT /api/v1/memory/{kind}", userAuth(http.HandlerFunc(mh.Put)))
+		mux.Handle("GET /api/v1/memory/{kind}/versions", userAuth(http.HandlerFunc(mh.ListVersions)))
+		mux.Handle("GET /api/v1/memory/{kind}/versions/{v}", userAuth(http.HandlerFunc(mh.GetVersion)))
 	}
 
 	approvalHandler := handlers.NewApprovalHandler(deps.Engine, deps.ApprovalRepo, deps.Wakeup)

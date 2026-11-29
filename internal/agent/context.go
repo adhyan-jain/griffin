@@ -26,7 +26,18 @@ func (a *Agent) systemPrompt(ctx context.Context, conv *Conversation, rs *run, n
 	b.WriteString("You are JJ, the owner's assistant inside Griffin. Do things by calling tools; answer in a few short plain sentences. ")
 	b.WriteString("Say only what tool results show. If no tool fits the request, call no_tool_fits and tell the owner you cannot do that yet.\n\n")
 	b.WriteString("Now (IST): " + now.In(ist).Format("Monday 2 January 2006, 3:04 pm") + " (" + now.In(ist).Format("2006-01-02") + ")\n")
-	if a.Profile != nil {
+	if a.MemoryDocs != nil {
+		soul, userDoc, memDoc := a.MemoryDocs.TriadForPrompt(ctx, conv.UserID)
+		if soul != "" {
+			b.WriteString("\nPersona (SOUL.md):\n" + truncate(soul, 2500) + "\n")
+		}
+		if userDoc != "" {
+			b.WriteString("\nOwner profile (USER.md):\n" + truncate(userDoc, 2500) + "\n")
+		}
+		if memDoc != "" {
+			b.WriteString("\nMemory notes (MEMORY.md):\n" + truncate(memDoc, 2500) + "\n")
+		}
+	} else if a.Profile != nil {
 		if p := strings.TrimSpace(a.Profile(ctx, conv.UserID)); p != "" {
 			b.WriteString("\nOwner profile:\n" + truncate(p, 2500) + "\n")
 		}
