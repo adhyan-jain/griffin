@@ -65,14 +65,17 @@ func (e *Executor) runLinkedIn(ctx context.Context, task *domain.Task, ls *domai
 	// browser is stopped. Without this a hung page held the host (and every task behind it) for hours.
 	runCtx, cancel := context.WithTimeout(ctx, LinkedInDeadline(ls.Minutes))
 	defer cancel()
-	answer, err := e.LinkedIn.Scan.Run(runCtx, task.Goal, ls.Minutes, ls.Workspace)
+	answer, rows, err := e.LinkedIn.Scan.RunWithRows(runCtx, task.Goal, ls.Minutes, ls.Workspace)
 	if err != nil {
 		if errors.Is(runCtx.Err(), context.DeadlineExceeded) {
 			return fail(fmt.Errorf("the LinkedIn scan ran past its %v limit and was stopped", LinkedInDeadline(ls.Minutes)), false)
 		}
 		return fail(err, true)
 	}
-	out, _ := json.Marshal(map[string]string{"response": answer})
+	out, _ := json.Marshal(map[string]any{
+		"response":      answer,
+		"linkedin_rows": rows,
+	})
 	return &worker.ExecutionResult{
 		ExecutionID: uuid.New(), ProviderName: "hands/linkedin", Status: "SUCCESS",
 		Output: out, TextOutput: answer,

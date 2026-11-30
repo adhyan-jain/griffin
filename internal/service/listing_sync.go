@@ -149,7 +149,13 @@ func (s *ListingSync) Run(ctx context.Context, userID uuid.UUID) (ListingSyncRes
 		start = int(now().Unix() / 3600)
 	}
 	seen := map[string]bool{}
-	scans, skipped := sources.ReadScans(pagesCtx, s.Get, start)
+	var scans []jobs.Scan
+	if s.Get == nil {
+		// Production run: read high-signal JSON feeds first (SimplifyJobs, RemoteOK, Remotive, Himalayas, HN).
+		scans = append(scans, sources.PublicFeedScans(pagesCtx, nil)...)
+	}
+	siteScans, skipped := sources.ReadScans(pagesCtx, s.Get, start)
+	scans = append(scans, siteScans...)
 	res.PagesLeft = skipped
 	for _, scan := range scans {
 		if scan.Status == jobs.ScanFailed {
@@ -159,7 +165,7 @@ func (s *ListingSync) Run(ctx context.Context, userID uuid.UUID) (ListingSyncRes
 		for _, j := range scan.Jobs {
 			p := sources.PostingFromRawJob(j)
 			key := domain.NormalizeEmployer(p.Company) + "|" + domain.NormalizeRole(p.Title)
-			if seen[key] || p.Link == "" || p.Company == "" || p.Title == "" || !sources.Fits(p) {
+			if seen[key] || p.Link == "" || p.Company == "" || p.Title == "" || !sources.Fits(p) || sources.IsTrashAggregatorPosting(p) {
 				continue
 			}
 			seen[key] = true

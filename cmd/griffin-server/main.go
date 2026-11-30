@@ -26,6 +26,7 @@ import (
 	"github.com/griffin/core/internal/database"
 	"github.com/griffin/core/internal/domain"
 	"github.com/griffin/core/internal/hostagent"
+	"github.com/griffin/core/internal/jobs"
 	"github.com/griffin/core/internal/manager"
 	"github.com/griffin/core/internal/playbooks"
 	alumniplaybook "github.com/griffin/core/internal/playbooks/alumni"
@@ -564,6 +565,53 @@ func main() {
 		Policy: &service.PolicyMemoryAdapter{Service: policySvc},
 	}
 	engine.SetPermissionMemory(permissionMemory)
+	if listingRepo != nil {
+		ing := &service.Ingester{Store: listingRepo}
+		engine.OnTaskCompleted(func(ctx context.Context, task *domain.Task, output json.RawMessage) {
+			var wrap struct {
+				Rows []struct {
+					Company  string `json:"Company"`
+					Role     string `json:"Role"`
+					Link     string `json:"Link"`
+					Location string `json:"Location"`
+					Pay      string `json:"Pay"`
+				} `json:"linkedin_rows"`
+			}
+			if json.Unmarshal(output, &wrap) != nil || len(wrap.Rows) == 0 {
+				return
+			}
+			now := time.Now().UTC()
+			sc := jobs.Scan{
+				Source:     "linkedin_feed",
+				Target:     "feed",
+				Status:     jobs.ScanOK,
+				Pages:      1,
+				StartedAt:  now,
+				FinishedAt: now,
+			}
+			for _, r := range wrap.Rows {
+				if strings.TrimSpace(r.Company) == "" || strings.TrimSpace(r.Role) == "" || strings.TrimSpace(r.Link) == "" {
+					continue
+				}
+				raw := jobs.RawJob{
+					Source:       "linkedin_feed",
+					SourceKind:   jobs.Aggregator,
+					EmployerName: strings.TrimSpace(r.Company),
+					Title:        strings.TrimSpace(r.Role),
+					URL:          strings.TrimSpace(r.Link),
+					Compensation: strings.TrimSpace(r.Pay),
+					FetchedAt:    now,
+				}
+				if loc := strings.TrimSpace(r.Location); loc != "" {
+					raw.Locations = []string{loc}
+				}
+				sc.Jobs = append(sc.Jobs, raw)
+			}
+			if len(sc.Jobs) > 0 {
+				_, _ = ing.Ingest(ctx, task.UserID, sc)
+			}
+		})
+	}
 
 	memoryDocs := service.NewMemoryDocsService(repoDB)
 	if storageService != nil {
@@ -788,8 +836,8 @@ func applicationPrep(cfg *config.Config, store *repository.OpportunityRepository
 		return o
 	}
 	temp := 0.3
-	c := &gemini.Client{APIKey: cfg.GeminiAPIKey, Model: "gemini-flash-latest", MaxOutputTokens: 1500, Temperature: &temp, JSONOutput: true,
-		HTTP: &http.Client{Timeout: 60 * time.Second}}
+	c := &gemini.Client{APIKey: cfg.GeminiAPIKey, Model: gemini.DefaultModel, Fallback: gemini.DefaultFallbackModel, MaxOutputTokens: 1500, Temperature: &temp, JSONOutput: true,
+		HTTP: &http.Client{Timeout: 16 * time.Second}}
 	o.ModelName = c.Model
 	o.Model = func(ctx context.Context, system, user string) (string, error) {
 		return c.Chat(ctx, system, []gemini.Turn{{Role: "user", Text: user}})

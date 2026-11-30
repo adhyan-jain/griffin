@@ -23,6 +23,12 @@ type Scan struct {
 // Run scrolls for the given time and returns the task's answer. goal is the task's goal as the server
 // showed it, which carries the current list; the answer carries the complete updated list.
 func (s Scan) Run(ctx context.Context, goal string, minutes, workspace int) (string, error) {
+	ans, _, err := s.RunWithRows(ctx, goal, minutes, workspace)
+	return ans, err
+}
+
+// RunWithRows scrolls for the given time and returns both the formatted answer and the extracted rows.
+func (s Scan) RunWithRows(ctx context.Context, goal string, minutes, workspace int) (string, []Row, error) {
 	d := time.Duration(minutes) * time.Minute
 	var posts []Post
 	var st Stats
@@ -37,13 +43,13 @@ func (s Scan) Run(ctx context.Context, goal string, minutes, workspace int) (str
 	}
 	if via == "" {
 		if s.Phone == nil {
-			return "", fmt.Errorf("neither the laptop browser nor a phone is available for LinkedIn")
+			return "", nil, fmt.Errorf("neither the laptop browser nor a phone is available for LinkedIn")
 		}
 		posts, st, err = Scroller{ADB: s.Phone, Classifier: s.Classifier, Pause: s.Pause}.Run(ctx, d)
 		via = "the phone"
 	}
 	if err != nil && len(posts) == 0 {
-		return "", err
+		return "", nil, err
 	}
 
 	var rows []Row
@@ -67,7 +73,7 @@ func (s Scan) Run(ctx context.Context, goal string, minutes, workspace int) (str
 		report += " The scroll stopped early: " + err.Error() + "."
 	}
 	if added == 0 && existing == "" {
-		return report, nil // nothing to put in a list that does not exist yet
+		return report, rows, nil // nothing to put in a list that does not exist yet
 	}
-	return Answer(report, table), nil
+	return Answer(report, table), rows, nil
 }

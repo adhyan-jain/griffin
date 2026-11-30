@@ -124,8 +124,15 @@ func Build(ctx context.Context, in Input) Result {
 		var prev Draft
 		for calls < MaxModelCalls {
 			if ctx.Err() != nil {
-				modelErr = ctx.Err()
+				if calls == 0 {
+					modelErr = ctx.Err()
+				}
 				break
+			}
+			if calls > 0 {
+				if dl, ok := ctx.Deadline(); ok && time.Until(dl) < 6*time.Second {
+					break // preserve first draft rather than blowing the gateway deadline on a retry
+				}
 			}
 			reply, err := in.Model(ctx, letterSystem, Prompt(p, pkg.SelectedProjects, l.Company, l.Role, l.Location, description, wantWhy, problems, prev))
 			calls++

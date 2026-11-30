@@ -60,6 +60,13 @@ type TaskEngine struct {
 	qualityRepo repository.TaskQualityRepository
 	// scorer computes quality score and verdict on completed tasks.
 	scorer *system1.Scorer
+	// onTaskCompleted runs optional post-completion hooks (e.g. ingesting linkedin_rows into listings).
+	onTaskCompleted func(ctx context.Context, task *domain.Task, output json.RawMessage)
+}
+
+// OnTaskCompleted registers a best-effort callback invoked after a task completes.
+func (e *TaskEngine) OnTaskCompleted(f func(ctx context.Context, task *domain.Task, output json.RawMessage)) {
+	e.onTaskCompleted = f
 }
 
 // SetPermissionMemory sets the permission memory manager for learning approval patterns.
@@ -316,6 +323,12 @@ func (e *TaskEngine) CompleteTask(ctx context.Context, taskID uuid.UUID, workerI
 		Message:   "Task execution completed successfully",
 		Metadata:  json.RawMessage("{}"),
 	})
+
+	if e.onTaskCompleted != nil {
+		if t, gerr := e.taskRepo.GetTaskByID(ctx, taskID); gerr == nil && t != nil {
+			e.onTaskCompleted(ctx, t, output)
+		}
+	}
 
 	if e.scorer != nil && e.qualityRepo != nil {
 		if t, gerr := e.taskRepo.GetTaskByID(ctx, taskID); gerr == nil && t != nil {
