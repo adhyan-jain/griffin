@@ -37,6 +37,7 @@ func intakeTasks(scrollCadence, mailCadence string) []intakeTask {
 				"For each, record company, role, location, deadline and the exact application link, and add it to the Internships list without duplicating a listing already there.\n" + intakeRules,
 			Payload: map[string]any{
 				"cadence":       scrollCadence,
+				"requires":      []string{"browser"},
 				"linkedin_scan": map[string]any{"minutes": 10, "workspace": 8},
 				"tracker_type":  "internships",
 				"ledger_path":   ledger,

@@ -1194,7 +1194,7 @@ func (r *PostgresTaskRepository) ExpireStaleDeviceWaits(ctx context.Context, wai
 		WITH expired AS (
 			UPDATE tasks SET status = 'FAILED', failure_reason = $1, completed_at = $2, updated_at = $2,
 				leased_by = NULL, lease_expires_at = NULL
-			WHERE status IN ('QUEUED', 'RETRYING') AND started_at IS NULL AND created_at < $3 AND `+needsHandsSQL("")+` AND COALESCE(input_payload->>'kind', '') <> 'jj_turn'
+			WHERE status IN ('QUEUED', 'RETRYING') AND started_at IS NULL AND COALESCE(scheduled_for, created_at) < $3 AND `+needsHandsSQL("")+` AND COALESCE(input_payload->>'kind', '') <> 'jj_turn'
 			RETURNING id
 		), logged AS (
 			INSERT INTO task_events (task_id, event_type, message, created_at)

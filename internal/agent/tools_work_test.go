@@ -239,6 +239,14 @@ func TestCancelTasksByStatusNeedsNoListing(t *testing.T) {
 	if _, err := e2.run("stop research"); err != nil || len(e2.tasks.cancelled) != 1 {
 		t.Fatalf("err %v cancelled %d", err, len(e2.tasks.cancelled))
 	}
+	e3 := newEnv(t, call("cancel_tasks", map[string]any{"status": "queued"}), say("ok"))
+	routine := mkTask(e3.user, "INTERNSHIP TRACKER - LINKEDIN SCAN", domain.TaskStatusQueued)
+	routine.InputPayload = json.RawMessage(`{"cadence":"daily 10:00 IST"}`)
+	adhoc := mkTask(e3.user, "APPLY: z", domain.TaskStatusQueued)
+	e3.tasks.tasks = []*domain.Task{routine, adhoc}
+	if _, err := e3.run("cancel queued tasks"); err != nil || len(e3.tasks.cancelled) != 1 || e3.tasks.cancelled[0] != adhoc.ID {
+		t.Fatalf("expected bulk cancel without title filter to skip routines; cancelled=%v err=%v", e3.tasks.cancelled, err)
+	}
 }
 
 func TestPlaceCallOwnerChatQueuesTheSameTaskShapeAndScheduledOnlyAsks(t *testing.T) {

@@ -29,7 +29,7 @@ type CodeListsDeps struct {
 
 // NewCodeLists builds the TrackerLists whose RunInCode the scheduler tick uses, wired like the host claim route's.
 func NewCodeLists(d CodeListsDeps) *TrackerLists {
-	if d.Store == nil || d.Engine == nil {
+	if d.Engine == nil {
 		return nil
 	}
 	lists := &TrackerLists{Store: d.Store, Tasks: d.Tasks, Logger: d.Logger, ApprovedDrafts: d.Engine.ApprovedDraftTasks,

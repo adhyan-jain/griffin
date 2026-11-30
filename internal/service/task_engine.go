@@ -454,40 +454,55 @@ func (e *TaskEngine) CompleteTask(ctx context.Context, taskID uuid.UUID, workerI
 	}
 
 	// Schedule recurrence if the task defines a cadence
-	if t, err := e.taskRepo.GetTaskByID(ctx, taskID); err == nil && t != nil && len(t.InputPayload) > 0 {
-		var payload map[string]any
-		if err := json.Unmarshal(t.InputPayload, &payload); err == nil && payload != nil {
-			if cad, ok := payload["cadence"].(string); ok && cad != "" {
-				if nextRun, err := scheduler.NextOccurrence(cad, time.Now().UTC()); err == nil {
-					rootID, _ := domain.ThreadOf(t)
-					payload[domain.ThreadIDKey] = rootID.String()
-					payload[domain.FollowUpOfKey] = t.ID.String()
-					nextPayload, _ := json.Marshal(payload)
-
-					nextTask := &domain.Task{
-						UserID:        t.UserID,
-						WorkspaceID:   t.WorkspaceID,
-						ManagerDomain: t.ManagerDomain,
-						Title:         t.Title,
-						Goal:          t.Goal,
-						InputPayload:  nextPayload,
-						Priority:      t.Priority,
-						Status:        domain.TaskStatusQueued,
-						ScheduledFor:  &nextRun,
-					}
-					if created, err := e.taskRepo.CreateTask(ctx, nextTask); err == nil {
-						e.logger.Info("Scheduled next recurring task run",
-							"task_id", created.ID, "parent_task_id", taskID, "thread_id", rootID, "title", t.Title, "scheduled_for", nextRun)
-					} else {
-						e.logger.Warn("Failed to schedule next recurring task run", "task_id", taskID, "error", err)
-					}
-				}
-			}
-		}
+	if t, err := e.taskRepo.GetTaskByID(ctx, taskID); err == nil && t != nil {
+		e.ScheduleNextCadence(ctx, t)
 	}
 
 	e.notifyFinished(ctx, taskID)
 	return nil
+}
+
+// ScheduleNextCadence creates the next QUEUED occurrence for a task whose input_payload defines a non-empty
+// "cadence" field, preserving thread_id and follow_up_of. Safe to call after completion, permanent failure, or
+// device-wait expiry so recurring routines never die silently after one missed run.
+func (e *TaskEngine) ScheduleNextCadence(ctx context.Context, t *domain.Task) {
+	if e == nil || e.taskRepo == nil || t == nil || len(t.InputPayload) == 0 {
+		return
+	}
+	var payload map[string]any
+	if err := json.Unmarshal(t.InputPayload, &payload); err != nil || payload == nil {
+		return
+	}
+	cad, ok := payload["cadence"].(string)
+	if !ok || cad == "" {
+		return
+	}
+	nextRun, err := scheduler.NextOccurrence(cad, time.Now().UTC())
+	if err != nil {
+		return
+	}
+	rootID, _ := domain.ThreadOf(t)
+	payload[domain.ThreadIDKey] = rootID.String()
+	payload[domain.FollowUpOfKey] = t.ID.String()
+	nextPayload, _ := json.Marshal(payload)
+
+	nextTask := &domain.Task{
+		UserID:        t.UserID,
+		WorkspaceID:   t.WorkspaceID,
+		ManagerDomain: t.ManagerDomain,
+		Title:         t.Title,
+		Goal:          t.Goal,
+		InputPayload:  nextPayload,
+		Priority:      t.Priority,
+		Status:        domain.TaskStatusQueued,
+		ScheduledFor:  &nextRun,
+	}
+	if created, err := e.taskRepo.CreateTask(ctx, nextTask); err == nil {
+		e.logger.Info("Scheduled next recurring task run",
+			"task_id", created.ID, "parent_task_id", t.ID, "thread_id", rootID, "title", t.Title, "scheduled_for", nextRun)
+	} else {
+		e.logger.Warn("Failed to schedule next recurring task run", "task_id", t.ID, "error", err)
+	}
 }
 
 // FailTask marks a task execution as failed, scheduling a retry with exponential backoff if retries remain.
@@ -534,6 +549,7 @@ func (e *TaskEngine) FailTask(ctx context.Context, taskID uuid.UUID, workerID st
 		if e.onAgentJobFail != nil && domain.IsAgentJob(task.Title) {
 			_ = e.onAgentJobFail(ctx, task, reason)
 		}
+		e.ScheduleNextCadence(ctx, task)
 		e.notifyFinished(ctx, taskID)
 	}
 	return nil

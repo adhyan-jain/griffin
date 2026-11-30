@@ -508,6 +508,9 @@ func main() {
 					if err := jjOrchestrator.ReconcileByChildTask(ctx, id); err != nil {
 						logger.Warn("Reconcile after a device wait expired failed", "task_id", id, "error", err)
 					}
+					if expired, gerr := taskRepo.GetTaskByID(ctx, id); gerr == nil && expired != nil {
+						engine.ScheduleNextCadence(ctx, expired)
+					}
 				}
 				if len(ids) > 0 {
 					logger.Info("Failed steps that waited too long for a device", "count", len(ids))

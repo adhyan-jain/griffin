@@ -697,6 +697,9 @@ func (v *VoiceCommands) changeTasks(ctx context.Context, user uuid.UUID, c TaskC
 		targets, desc = eligible, tidyTitle(eligible[0])
 	} else {
 		for _, t := range tasks {
+			if cancel && domain.IsRoutine(t) {
+				continue
+			}
 			if inScope(t, c.Scope, now) && ((cancel && !t.IsTerminal()) || (!cancel && t.IsTerminal())) {
 				targets = append(targets, t)
 			}

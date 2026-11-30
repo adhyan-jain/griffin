@@ -338,9 +338,14 @@ func cancelTasks(d Deps) *Tool {
 					ids = append(ids, id)
 				}
 			case st == "running" || st == "queued" || st == "active":
+				filter := strings.ToLower(strings.TrimSpace(a.TitleContains))
 				for _, t := range top { // ids resolved here come from the owner's own task list, so they need no earlier listing
 					s := strings.ToLower(string(t.Status))
-					if t.IsTerminal() || (st != "active" && s != st) || !strings.Contains(strings.ToLower(t.Title), strings.ToLower(strings.TrimSpace(a.TitleContains))) {
+					if t.IsTerminal() || (st != "active" && s != st) || !strings.Contains(strings.ToLower(t.Title), filter) {
+						continue
+					}
+					// Bulk cancel without a title filter must not silently kill scheduled background routines.
+					if filter == "" && domain.IsRoutine(t) {
 						continue
 					}
 					ids = append(ids, t.ID)

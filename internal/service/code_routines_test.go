@@ -205,3 +205,10 @@ func TestDeliverDueRemindersDeliversForEveryUserWithOne(t *testing.T) {
 		t.Errorf("not delivered: done=%v outbox=%v", st.done, ob.seen)
 	}
 }
+
+func TestNewCodeListsWorksWithoutStore(t *testing.T) {
+	tl := NewCodeLists(CodeListsDeps{Engine: &TaskEngine{}})
+	if tl == nil {
+		t.Fatal("NewCodeLists returned nil when Store is nil; DB-only code routines would be disabled")
+	}
+}

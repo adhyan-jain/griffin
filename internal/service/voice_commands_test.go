@@ -281,6 +281,13 @@ func TestCancelAndDeleteByNameHandleAmbiguityAndWrongState(t *testing.T) {
 	if res.Reply != "I could not do that." {
 		t.Errorf("a failure is reported, not hidden: %q", res.Reply)
 	}
+	// cancelling everything skips scheduled background routines
+	f.failOn = uuid.Nil
+	routine := &domain.Task{ID: uuid.New(), UserID: u, Title: "OPPORTUNITY SCAN", Status: domain.TaskStatusQueued, InputPayload: []byte(`{"cadence":"every 3 hours"}`)}
+	f.tasks = []*domain.Task{routine}
+	if r, _ := vc.Run(ctx, u, TaskCommand{Kind: CmdCancelTasks, Scope: "active"}, true); r.ConfirmToken != "" || !strings.Contains(r.Reply, "nothing like that to cancel") {
+		t.Errorf("expected bulk cancel to skip routines, got: %+v", r)
+	}
 }
 
 func TestApprovalsByVoice(t *testing.T) {
