@@ -141,6 +141,7 @@ func AlumniDMProposalsExcluding(list string, limit int, skip func(link string) b
 		c    OutreachContact
 		role string
 		rank int
+		acm  bool
 	}
 	var rows []row
 	for _, l := range strings.Split(list, "\n") {
@@ -172,12 +173,14 @@ func AlumniDMProposalsExcluding(list string, limit int, skip func(link string) b
 		}
 		club := get("Club")
 		rank := 2
+		acm := false
 		if strings.Contains(strings.ToUpper(club), "ACM") {
 			rank = 0
+			acm = true
 		} else if club != "" && !strings.EqualFold(club, "none") && club != "-" {
 			rank = 1
 		}
-		rows = append(rows, row{c: OutreachContact{Name: get("Name"), Title: get("Role"), Company: get("Company"), Club: club, Link: link}, role: get("Role"), rank: rank})
+		rows = append(rows, row{c: OutreachContact{Name: get("Name"), Title: get("Role"), Company: get("Company"), Club: club, Link: link}, role: get("Role"), rank: rank, acm: acm})
 	}
 	sortStable(len(rows), func(i, j int) bool { return rows[i].rank < rows[j].rank }, func(i, j int) { rows[i], rows[j] = rows[j], rows[i] })
 	var out []Proposal
@@ -190,7 +193,7 @@ func AlumniDMProposalsExcluding(list string, limit int, skip func(link string) b
 		}
 		focus := RoleFocus(r.role)
 		c := r.c
-		c.Message = AlumniMessageFor(strings.Fields(c.Name)[0], c.Company, r.rank == 0)
+		c.Message = AlumniMessageFor(strings.Fields(c.Name)[0], c.Company, r.acm)
 		why := strings.TrimSpace(strings.Join([]string{c.Club, c.Title + " at " + c.Company}, ", "))
 		out = append(out, Proposal{Title: AlumniDMPrefix + c.Name + " - " + c.Company, Why: strings.TrimLeft(why, ", "), Act: true, Contact: &c, Resume: ResumeFiles[focus]})
 	}

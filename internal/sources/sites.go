@@ -359,5 +359,8 @@ func IsInternship(title string) bool { return internship.MatchString(title) }
 // place the owner can work. Pay is not a filter: an unpaid research internship, or one that does not say what it
 // pays, is kept (its tier is C until the pay is known). Pay only ranks.
 func Fits(p domain.Posting) bool {
+	if excluded, _ := domain.IsExcludedEmployer(p.Company); excluded {
+		return false
+	}
 	return IsInternship(p.Title) && domain.FitsOwner(p)
 }

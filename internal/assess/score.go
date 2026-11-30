@@ -32,21 +32,18 @@ var Labels = map[string]string{
 // guess about any one posting: a company on it scores high on employer quality, a company off it is simply unknown
 // (not bad). Entries are normalized employer names (domain.NormalizeEmployer). Extend it by hand; add nothing on a hunch.
 var strongEngineeringEmployers = map[string]bool{
-	// Big tech and infrastructure
-	"google": true, "alphabet": true, "microsoft": true, "amazon": true, "amazon web services": true, "aws": true, "meta": true, "meta platforms": true,
-	"apple": true, "netflix": true, "nvidia": true, "intel": true, "ibm": true, "oracle": true, "adobe": true, "salesforce": true, "cisco": true,
+	// AI labs & developer-tool, data and cloud startups/scale-ups
 	"openai": true, "anthropic": true, "deepmind": true, "google deepmind": true, "mistral ai": true, "hugging face": true, "cohere": true,
-	// Developer-tool, data and cloud companies
 	"stripe": true, "cloudflare": true, "github": true, "gitlab": true, "jetbrains": true, "hashicorp": true, "datadog": true, "snowflake": true,
 	"databricks": true, "mongodb": true, "confluent": true, "elastic": true, "vercel": true, "supabase": true, "figma": true, "notion": true,
-	"linear": true, "atlassian": true, "palantir": true, "uber": true, "airbnb": true, "lyft": true, "dropbox": true, "slack": true, "twilio": true,
+	"linear": true, "atlassian": true, "palantir": true, "airbnb": true, "lyft": true, "dropbox": true, "slack": true, "twilio": true,
 	"shopify": true, "spotify": true, "block": true, "coinbase": true, "robinhood": true, "plaid": true, "scale ai": true, "replit": true,
 	// Quant and systems
 	"jane street": true, "citadel": true, "citadel securities": true, "two sigma": true, "hudson river trading": true, "de shaw": true, "d e shaw": true,
-	// India
-	"razorpay": true, "zerodha": true, "phonepe": true, "cred": true, "swiggy": true, "zomato": true, "flipkart": true, "meesho": true, "groww": true,
+	// India product startups & scale-ups
+	"razorpay": true, "zerodha": true, "phonepe": true, "cred": true, "swiggy": true, "zomato": true, "meesho": true, "groww": true,
 	"juspay": true, "postman": true, "browserstack": true, "freshworks": true, "zoho": true, "thoughtworks": true, "sarvam ai": true, "sarvam": true,
-	"atlan": true, "hasura": true, "sprinklr": true, "uber india": true, "google india": true, "microsoft india": true, "amazon development centre india": true,
+	"atlan": true, "hasura": true, "sprinklr": true,
 	"ola": true, "ola krutrim": true, "krutrim": true, "dream11": true, "slice": true, "navi": true, "paytm": true, "ather energy": true,
 }
 
@@ -162,6 +159,10 @@ func Score(in Input, f Findings, eligibility string) (int, []domain.ValueCompone
 		class = domain.ValueLow
 		comps = append(comps, component(CompCap, 0, 0, "Not an engineering role: capped at low", f.RoleQuote, false))
 	}
+	if excluded, reason := domain.IsExcludedEmployer(in.Company); excluded {
+		class = domain.ValueLow
+		comps = append(comps, component(CompCap, 0, 0, reason, "", false))
+	}
 	if eligibility == domain.EligibilityIneligible {
 		class = domain.ValueLow
 		comps = append(comps, component(CompCap, 0, 0, "The owner is not eligible: the class is low whatever the role is worth", "", false))
@@ -193,6 +194,9 @@ func classCeiling(class string) int {
 func employerComponent(in Input, f Findings) domain.ValueComponent {
 	key := domain.NormalizeEmployer(in.Company)
 	verified := in.Verification == domain.VerificationEmployer && domain.IsEmployerKind(in.SourceKind)
+	if excluded, reason := domain.IsExcludedEmployer(in.Company); excluded {
+		return component(CompEmployer, 20, 4, reason, "", false)
+	}
 	switch {
 	case strongEngineeringEmployers[key]:
 		why := "On Griffin's curated list of employers with a strong public engineering reputation"

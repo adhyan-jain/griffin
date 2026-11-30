@@ -33,13 +33,14 @@ const (
 )
 
 var (
-	earlyCareerRe = regexp.MustCompile(`(?i)\b(intern|interns|internship|internships|trainee|co-?op|apprentice|new[- ]?grad|entry[- ]?level|junior|jr\.?|fellow)\b`)
-	techRoleRe    = regexp.MustCompile(`(?i)\b(software|backend|back-end|full[- ]?stack|frontend|front-end|engineer|developer|swe|sde|ai|ml|machine learning|data|systems|infrastructure|platform|cloud|devops|sre|python|golang|go|rust|typescript|distributed|research)\b`)
-	trashTitleRe  = regexp.MustCompile(`(?i)\b(wordpress|shopify|wix|canva|webflow|campus ambassador|social media|seo|content writ|copywrit|data entry|telecall|sales|marketing|bdr|sdr|graphic design|video edit|ui/ux|figma|hr|human resources|recruit|business development)\b`)
-	worldwideRe   = regexp.MustCompile(`(?i)\b(worldwide|anywhere|global|globally|apac|asia|all regions|remote worldwide)\b`)
-	indiaRe       = regexp.MustCompile(`(?i)\b(india|bengaluru|bangalore|mumbai|delhi|ncr|gurugram|gurgaon|noida|hyderabad|pune|chennai)\b`)
-	urlInTextRe   = regexp.MustCompile(`https?://[^\s<>"')\]]+`)
-	htmlTagRe     = regexp.MustCompile(`<[^>]+>`)
+	earlyCareerRe   = regexp.MustCompile(`(?i)\b(intern|interns|internship|internships|trainee|co-?op|apprentice|new[- ]?grad|entry[- ]?level|junior|jr\.?|fellow)\b`)
+	seniorExcludeRe = regexp.MustCompile(`(?i)\b(senior|sr\.?|staff|principal|lead|director|vp|vice president|head of|manager|architect|cto|chief)\b`)
+	techRoleRe      = regexp.MustCompile(`(?i)\b(software|backend|back-end|full[- ]?stack|frontend|front-end|engineer|developer|swe|sde|ai|ml|machine learning|data|systems|infrastructure|platform|cloud|devops|sre|python|golang|go|rust|typescript|distributed|research)\b`)
+	trashTitleRe    = regexp.MustCompile(`(?i)\b(wordpress|shopify|wix|canva|webflow|campus ambassador|social media|seo|content writ|copywrit|data entry|telecall|sales|marketing|bdr|sdr|graphic design|video edit|ui/ux|figma|hr|human resources|recruit|business development)\b`)
+	worldwideRe     = regexp.MustCompile(`(?i)\b(worldwide|anywhere|global|globally|apac|asia|all regions|remote worldwide)\b`)
+	indiaRe         = regexp.MustCompile(`(?i)\b(india|bengaluru|bangalore|mumbai|delhi|ncr|gurugram|gurgaon|noida|hyderabad|pune|chennai)\b`)
+	urlInTextRe     = regexp.MustCompile(`https?://[^\s<>"')\]]+`)
+	htmlTagRe       = regexp.MustCompile(`<[^>]+>`)
 )
 
 // IsTrashAggregatorPosting filters out obvious non-engineering spam (WordPress, Shopify, Canva,
@@ -118,6 +119,9 @@ func ParseSimplifyJobs(body []byte) ([]domain.Posting, error) {
 		loc := strings.Join(it.Locations, "; ")
 		// Keep postings in India or explicitly Remote/Worldwide.
 		normLoc := normalizeFeedLocation(loc)
+		if excluded, _ := domain.IsExcludedEmployer(company); excluded {
+			continue
+		}
 		if !domain.InIndiaOrWorldwide(normLoc) {
 			continue
 		}
@@ -174,19 +178,10 @@ func ParseRemoteOK(body []byte) ([]domain.Posting, error) {
 		if title == "" || company == "" || link == "" {
 			continue
 		}
-		if !techRoleRe.MatchString(title) || trashTitleRe.MatchString(title) {
+		if !techRoleRe.MatchString(title) || trashTitleRe.MatchString(title) || seniorExcludeRe.MatchString(title) {
 			continue
 		}
-		isEarly := earlyCareerRe.MatchString(title)
-		if !isEarly {
-			for _, tag := range it.Tags {
-				if earlyCareerRe.MatchString(tag) {
-					isEarly = true
-					break
-				}
-			}
-		}
-		if !isEarly {
+		if excluded, _ := domain.IsExcludedEmployer(company); excluded {
 			continue
 		}
 		loc := normalizeFeedLocation(it.Location)
@@ -236,7 +231,10 @@ func ParseRemotive(body []byte) ([]domain.Posting, error) {
 		if title == "" || company == "" || link == "" {
 			continue
 		}
-		if !techRoleRe.MatchString(title) || trashTitleRe.MatchString(title) || !earlyCareerRe.MatchString(title) {
+		if !techRoleRe.MatchString(title) || trashTitleRe.MatchString(title) || seniorExcludeRe.MatchString(title) {
+			continue
+		}
+		if excluded, _ := domain.IsExcludedEmployer(company); excluded {
 			continue
 		}
 		loc := normalizeFeedLocation(it.CandidateRequiredLocation)
