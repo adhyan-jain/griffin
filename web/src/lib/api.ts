@@ -1437,6 +1437,12 @@ export const api = {
   /** Converse with JJ to iterate on and revise the draft or application package */
   chatReviseApproval: (id: string, instruction: string) =>
     fetchWithAuth<Approval>(`/api/v1/approvals/${id}/chat`, { method: "POST", body: JSON.stringify({ instruction }) }),
+  /** Apply one revision instruction across a group of selected pending approvals */
+  batchReviseApprovals: (ids: string[], instruction: string) =>
+    fetchWithAuth<{ revised: number; failed: number; total: number; items: Approval[]; results: { id: string; success: boolean; error?: string }[] }>(
+      `/api/v1/approvals/batch-revise`,
+      { method: "POST", body: JSON.stringify({ ids, instruction }) },
+    ),
   batchRespondApprovals: (approve: boolean, ids?: string[], reason?: string) =>
     fetchWithAuth<{ approved: number; rejected: number; failed: number; total: number }>(`/api/v1/approvals/batch`, {
       method: "POST",

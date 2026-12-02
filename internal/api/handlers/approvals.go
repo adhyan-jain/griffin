@@ -4,13 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"log/slog"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
-
-	"fmt"
 
 	"github.com/griffin/core/internal/api/httputil"
 	"github.com/griffin/core/internal/api/middleware"
@@ -147,6 +148,65 @@ type ReviseApprovalRequest struct {
 	Instruction string `json:"instruction"`
 }
 
+func extractApprovalDraftField(payload map[string]any) (textField, currentText string) {
+	for _, field := range []string{"cover_note", "draft", "body", "text", "message"} {
+		if val, ok := payload[field].(string); ok && strings.TrimSpace(val) != "" {
+			return field, val
+		}
+	}
+	return "cover_note", ""
+}
+
+func (h *ApprovalHandler) reviseSingleApproval(ctx context.Context, userID, approvalID uuid.UUID, instruction string) (*domain.Approval, error) {
+	app, err := h.approvalRepo.GetApprovalByID(ctx, approvalID)
+	if err != nil {
+		return nil, err
+	}
+	if app.UserID != userID {
+		return nil, domain.ErrNotFound
+	}
+	if app.Status != domain.ApprovalStatusPending {
+		return nil, domain.ErrApprovalNotPending
+	}
+
+	var payload map[string]any
+	if err := json.Unmarshal(app.ActionPayload, &payload); err != nil || payload == nil {
+		payload = make(map[string]any)
+	}
+
+	textField, currentText := extractApprovalDraftField(payload)
+	if h.brain == nil || !h.brain.Enabled() || currentText == "" {
+		return nil, fmt.Errorf("%w: revision model is unavailable or disabled", domain.ErrValidation)
+	}
+
+	sysPrompt := "You are JJ, the owner's AI career and outreach assistant. Rewrite the provided draft or cover note based strictly on the user's instructions. Use only facts already present in the draft or the instruction; never add projects, metrics, employers, dates or other claims. Maintain a warm, polite, humble tone, strictly zero emojis. Return ONLY the revised draft with no preamble."
+	turns := []gemini.Turn{
+		{Role: "user", Text: fmt.Sprintf("Current draft:\n%s\n\nRevision request:\n%s", currentText, instruction)},
+	}
+	out, err := h.brain.Chat(ctx, sysPrompt, turns)
+	if err != nil || strings.TrimSpace(out) == "" {
+		slog.Warn("approval revision model failed", "approval_id", approvalID, "error", err)
+		return nil, fmt.Errorf("%w: revision model failed to generate response", domain.ErrValidation)
+	}
+	revisedText := strings.TrimSpace(out)
+
+	payload[textField] = revisedText
+	if textField == "draft" || textField == "cover_note" || textField == "body" {
+		payload["text"] = revisedText
+	}
+	newPayload, err := json.Marshal(payload)
+	if err != nil {
+		return nil, err
+	}
+
+	updatedApp, err := h.engine.ReviseApprovalWithPayload(ctx, approvalID, userID, newPayload, app.Summary, instruction)
+	if err != nil {
+		slog.Error("approval revision persistence failed", "approval_id", approvalID, "error", err)
+		return nil, err
+	}
+	return updatedApp, nil
+}
+
 // ReviseApproval enables interactive AI chat to improve and revise approval text/pitches in place.
 func (h *ApprovalHandler) ReviseApproval(w http.ResponseWriter, r *http.Request) {
 	userID, err := middleware.GetUserID(r.Context())
@@ -165,71 +225,98 @@ func (h *ApprovalHandler) ReviseApproval(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	app, err := h.approvalRepo.GetApprovalByID(r.Context(), approvalID)
-	if err != nil {
-		httputil.ErrorJSON(w, err)
-		return
-	}
-	if app.UserID != userID {
-		httputil.ErrorJSON(w, domain.ErrNotFound)
-		return
-	}
-	if app.Status != domain.ApprovalStatusPending {
-		httputil.ErrorJSON(w, domain.ErrApprovalNotPending)
-		return
-	}
-
-	var payload map[string]any
-	if err := json.Unmarshal(app.ActionPayload, &payload); err != nil || payload == nil {
-		payload = make(map[string]any)
-	}
-
-	currentText := ""
-	textField := "cover_note"
-	if cn, ok := payload["cover_note"].(string); ok && cn != "" {
-		currentText = cn
-		textField = "cover_note"
-	} else if dr, ok := payload["draft"].(string); ok && dr != "" {
-		currentText = dr
-		textField = "draft"
-	} else if tx, ok := payload["text"].(string); ok && tx != "" {
-		currentText = tx
-		textField = "text"
-	}
-
-	if h.brain == nil || !h.brain.Enabled() || currentText == "" {
-		httputil.ErrorJSON(w, fmt.Errorf("%w: revision model is unavailable or disabled", domain.ErrValidation))
-		return
-	}
-
-	sysPrompt := "You are JJ, the owner's AI career and outreach assistant. Rewrite the provided draft or cover note based strictly on the user's instructions. Use only facts already present in the draft or the instruction; never add projects, metrics, employers, dates or other claims. Maintain a warm, polite, humble tone, strictly zero emojis. Return ONLY the revised draft with no preamble."
-	turns := []gemini.Turn{
-		{Role: "user", Text: fmt.Sprintf("Current draft:\n%s\n\nRevision request:\n%s", currentText, req.Instruction)},
-	}
-	out, err := h.brain.Chat(r.Context(), sysPrompt, turns)
-	if err != nil || strings.TrimSpace(out) == "" {
-		httputil.ErrorJSON(w, fmt.Errorf("%w: revision model failed to generate response", domain.ErrValidation))
-		return
-	}
-	revisedText := strings.TrimSpace(out)
-
-	payload[textField] = revisedText
-	if textField == "draft" || textField == "cover_note" {
-		payload["text"] = revisedText
-	}
-	newPayload, err := json.Marshal(payload)
-	if err != nil {
-		httputil.ErrorJSON(w, err)
-		return
-	}
-
-	updatedApp, err := h.engine.ReviseApprovalWithPayload(r.Context(), approvalID, userID, newPayload, app.Summary, req.Instruction)
+	updatedApp, err := h.reviseSingleApproval(r.Context(), userID, approvalID, strings.TrimSpace(req.Instruction))
 	if err != nil {
 		httputil.ErrorJSON(w, err)
 		return
 	}
 
 	httputil.JSON(w, http.StatusOK, updatedApp)
+}
+
+type BatchReviseApprovalRequest struct {
+	IDs         []uuid.UUID `json:"ids"`
+	Instruction string      `json:"instruction"`
+}
+
+type BatchReviseResult struct {
+	ID      uuid.UUID `json:"id"`
+	Success bool      `json:"success"`
+	Error   string    `json:"error,omitempty"`
+}
+
+type BatchReviseApprovalResponse struct {
+	Revised int                 `json:"revised"`
+	Failed  int                 `json:"failed"`
+	Total   int                 `json:"total"`
+	Items   []*domain.Approval  `json:"items"`
+	Results []BatchReviseResult `json:"results"`
+}
+
+// BatchReviseApprovals applies one revision instruction across a group of selected pending approvals.
+func (h *ApprovalHandler) BatchReviseApprovals(w http.ResponseWriter, r *http.Request) {
+	userID, err := middleware.GetUserID(r.Context())
+	if err != nil {
+		httputil.ErrorJSON(w, domain.ErrUnauthorized)
+		return
+	}
+	var req BatchReviseApprovalRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.Instruction) == "" {
+		httputil.ErrorJSON(w, errors.Join(domain.ErrValidation, errors.New("instruction is required")))
+		return
+	}
+	if len(req.IDs) == 0 {
+		httputil.ErrorJSON(w, errors.Join(domain.ErrValidation, errors.New("ids are required")))
+		return
+	}
+	if len(req.IDs) > 50 {
+		httputil.ErrorJSON(w, errors.Join(domain.ErrValidation, errors.New("cannot revise more than 50 drafts at once")))
+		return
+	}
+	if h.brain == nil || !h.brain.Enabled() {
+		httputil.ErrorJSON(w, fmt.Errorf("%w: revision model is unavailable or disabled", domain.ErrValidation))
+		return
+	}
+
+	instruction := strings.TrimSpace(req.Instruction)
+	results := make([]BatchReviseResult, len(req.IDs))
+	items := make([]*domain.Approval, len(req.IDs))
+
+	sem := make(chan struct{}, 5)
+	var wg sync.WaitGroup
+	for i, id := range req.IDs {
+		wg.Add(1)
+		go func(idx int, approvalID uuid.UUID) {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+
+			updated, revErr := h.reviseSingleApproval(r.Context(), userID, approvalID, instruction)
+			if revErr != nil {
+				results[idx] = BatchReviseResult{ID: approvalID, Success: false, Error: revErr.Error()}
+				return
+			}
+			results[idx] = BatchReviseResult{ID: approvalID, Success: true}
+			items[idx] = updated
+		}(i, id)
+	}
+	wg.Wait()
+
+	res := BatchReviseApprovalResponse{
+		Total:   len(req.IDs),
+		Items:   make([]*domain.Approval, 0, len(req.IDs)),
+		Results: results,
+	}
+	for i, r := range results {
+		if r.Success {
+			res.Revised++
+			res.Items = append(res.Items, items[i])
+		} else {
+			res.Failed++
+		}
+	}
+
+	httputil.JSON(w, http.StatusOK, res)
 }
 
 type BatchRespondApprovalRequest struct {

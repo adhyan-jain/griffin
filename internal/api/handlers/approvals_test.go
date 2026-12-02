@@ -230,3 +230,80 @@ func TestReviseApproval_BrainUnavailableReturnsError(t *testing.T) {
 		t.Fatalf("payload should remain untouched when brain is unavailable, got: %s", string(assert.ActionPayload))
 	}
 }
+
+func TestBatchReviseApprovals(t *testing.T) {
+	userID := uuid.New()
+	app1 := uuid.New()
+	app2 := uuid.New()
+	foreignApp := uuid.New()
+
+	repo := &fakeApprovalRepo{
+		approvals: map[uuid.UUID]*domain.Approval{
+			app1: {
+				ID:            app1,
+				UserID:        userID,
+				TaskID:        uuid.New(),
+				ActionType:    domain.AlumniOutreachApprovalAction,
+				Summary:       "Outreach draft for Alice",
+				ActionPayload: json.RawMessage(`{"draft":"Hi Alice, old draft"}`),
+				Status:        domain.ApprovalStatusPending,
+			},
+			app2: {
+				ID:            app2,
+				UserID:        userID,
+				TaskID:        uuid.New(),
+				ActionType:    domain.AlumniOutreachApprovalAction,
+				Summary:       "Outreach draft for Bob",
+				ActionPayload: json.RawMessage(`{"draft":"Hi Bob, old draft"}`),
+				Status:        domain.ApprovalStatusPending,
+			},
+			foreignApp: {
+				ID:            foreignApp,
+				UserID:        uuid.New(),
+				TaskID:        uuid.New(),
+				ActionType:    domain.AlumniOutreachApprovalAction,
+				Summary:       "Outreach draft for Eve",
+				ActionPayload: json.RawMessage(`{"draft":"Hi Eve, old draft"}`),
+				Status:        domain.ApprovalStatusPending,
+			},
+		},
+	}
+
+	engine := service.NewTaskEngine(&fakeTaskRepoForApprovals{}, repo, nil)
+	brain := &mockBrain{revised: "Updated draft with EchoTales details."}
+	handler := NewApprovalHandler(engine, repo, nil).WithBrain(brain)
+
+	body, _ := json.Marshal(map[string]any{
+		"ids":         []uuid.UUID{app1, app2, foreignApp},
+		"instruction": "add echotales details",
+	})
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/approvals/batch-revise", bytes.NewReader(body))
+	req = req.WithContext(context.WithValue(req.Context(), middleware.UserIDKey, userID))
+
+	rec := httptest.NewRecorder()
+	handler.BatchReviseApprovals(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 OK, got %d: %s", rec.Code, rec.Body.String())
+	}
+
+	var resp struct {
+		Success bool                        `json:"success"`
+		Data    BatchReviseApprovalResponse `json:"data"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if resp.Data.Revised != 2 || resp.Data.Failed != 1 || resp.Data.Total != 3 {
+		t.Fatalf("unexpected counts: %+v", resp.Data)
+	}
+	var p1, p2 map[string]any
+	_ = json.Unmarshal(repo.approvals[app1].ActionPayload, &p1)
+	_ = json.Unmarshal(repo.approvals[app2].ActionPayload, &p2)
+	if p1["draft"] != brain.revised || p2["draft"] != brain.revised {
+		t.Fatalf("expected both owned drafts to be revised, got p1=%v p2=%v", p1, p2)
+	}
+	if string(repo.approvals[foreignApp].ActionPayload) != `{"draft":"Hi Eve, old draft"}` {
+		t.Fatalf("foreign approval should not be modified")
+	}
+}

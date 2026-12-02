@@ -294,24 +294,89 @@ func (r *PostgresApprovalRepository) UpdateApprovalPayload(ctx context.Context, 
 	if newSummary != "" {
 		summary = newSummary
 	}
+
+	var payloadObj map[string]any
+	_ = json.Unmarshal(newPayload, &payloadObj)
+
+	revisedText := ""
+	for _, k := range []string{"body", "text", "draft", "cover_note"} {
+		if v, ok := payloadObj[k].(string); ok && v != "" {
+			revisedText = v
+			break
+		}
+	}
+
+	var taskInput json.RawMessage
+	if err := tx.QueryRow(ctx, `SELECT input_payload FROM tasks WHERE id = $1`, a.TaskID).Scan(&taskInput); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return nil, fmt.Errorf("read task payload: %w", err)
+	}
+
 	actionType := a.ActionType
 	if strings.HasPrefix(a.ActionType, domain.HostActionApprovalPrefix) {
-		h := sha256.Sum256(newPayload)
-		actionType = fmt.Sprintf("%s%x", domain.HostActionApprovalPrefix, h[:16])
+		handledHostAction := false
+		if revisedText != "" {
+			emailAct, _ := domain.ParseEmailAction(taskInput)
+			if emailAct == nil {
+				emailAct, _ = domain.ParseEmailAction(a.ActionPayload)
+			}
+			if emailAct != nil {
+				emailAct.Body = revisedText
+				if err := emailAct.Validate(); err != nil {
+					return nil, err
+				}
+				if marshaled, err := json.Marshal(emailAct); err == nil {
+					if payloadObj == nil {
+						payloadObj = map[string]any{}
+					}
+					payloadObj["body"] = revisedText
+					payloadObj["text"] = revisedText
+					payloadObj["digest"] = emailAct.Digest()
+					payloadObj["edited"] = true
+					if updated, err := json.Marshal(payloadObj); err == nil {
+						newPayload = updated
+					}
+					var taskObj map[string]any
+					if err := json.Unmarshal(taskInput, &taskObj); err != nil || taskObj == nil {
+						taskObj = map[string]any{}
+					}
+					taskObj[domain.EmailActionKey] = json.RawMessage(marshaled)
+					if updatedTaskInput, err := json.Marshal(taskObj); err == nil {
+						taskInput = updatedTaskInput
+					}
+					actionType = emailAct.ApprovalActionType()
+					handledHostAction = true
+				}
+			} else if newInput, act, err := domain.WithEditedText(taskInput, revisedText); err == nil {
+				taskInput = newInput
+				if payloadObj == nil {
+					payloadObj = map[string]any{}
+				}
+				payloadObj["text"] = act.Text
+				payloadObj["digest"] = act.Digest()
+				payloadObj["edited"] = true
+				if updated, err := json.Marshal(payloadObj); err == nil {
+					newPayload = updated
+				}
+				actionType = act.ApprovalActionType()
+				handledHostAction = true
+			}
+		}
+		if !handledHostAction {
+			h := sha256.Sum256(newPayload)
+			actionType = fmt.Sprintf("%s%x", domain.HostActionApprovalPrefix, h[:16])
+		}
 	}
 
 	// Synchronize revised payload fields into task's input_payload
-	var taskInput json.RawMessage
-	if err := tx.QueryRow(ctx, `SELECT input_payload FROM tasks WHERE id = $1`, a.TaskID).Scan(&taskInput); err == nil && len(taskInput) > 0 {
+	if len(taskInput) > 0 && payloadObj != nil {
 		var taskObj map[string]any
 		if err := json.Unmarshal(taskInput, &taskObj); err == nil && taskObj != nil {
-			var payloadObj map[string]any
-			if err := json.Unmarshal(newPayload, &payloadObj); err == nil && payloadObj != nil {
-				for k, v := range payloadObj {
-					taskObj[k] = v
-				}
-				if updatedTaskInput, err := json.Marshal(taskObj); err == nil {
-					_, _ = tx.Exec(ctx, `UPDATE tasks SET input_payload = $1, updated_at = $2 WHERE id = $3`, updatedTaskInput, now, a.TaskID)
+			for k, v := range payloadObj {
+				taskObj[k] = v
+			}
+			if updatedTaskInput, err := json.Marshal(taskObj); err == nil {
+				if _, err := tx.Exec(ctx, `UPDATE tasks SET input_payload = $1, updated_at = $2 WHERE id = $3`, updatedTaskInput, now, a.TaskID); err != nil {
+					return nil, fmt.Errorf("update task payload: %w", err)
 				}
 			}
 		}

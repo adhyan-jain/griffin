@@ -313,6 +313,7 @@ func NewServer(deps ServerDependencies) *Server {
 	mux.Handle("POST /api/v1/approvals/{id}/chat", userAuth(http.HandlerFunc(approvalHandler.ReviseApproval)))
 	mux.Handle("POST /api/v1/approvals/{id}/revise", userAuth(http.HandlerFunc(approvalHandler.ReviseApproval)))
 	mux.Handle("POST /api/v1/approvals/batch", userAuth(http.HandlerFunc(approvalHandler.BatchRespondApprovals)))
+	mux.Handle("POST /api/v1/approvals/batch-revise", userAuth(http.HandlerFunc(approvalHandler.BatchReviseApprovals)))
 
 	agentHandler := handlers.NewAgentHandler(deps.AgentRepo)
 	mux.Handle("GET /api/v1/agents", userAuth(http.HandlerFunc(agentHandler.ListAgents)))

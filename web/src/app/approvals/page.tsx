@@ -168,6 +168,9 @@ export default function ApprovalsPage() {
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [batchRunning, setBatchRunning] = useState(false);
   const [batchProgress, setBatchProgress] = useState<{ current: number; total: number } | null>(null);
+  const [groupReviseOpen, setGroupReviseOpen] = useState(false);
+  const [groupReviseInstruction, setGroupReviseInstruction] = useState("");
+  const [groupReviseBusy, setGroupReviseBusy] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
 
   const { refresh } = usePolling(
@@ -331,6 +334,35 @@ export default function ApprovalsPage() {
     setBatchRunning(false);
     setBatchProgress(null);
     refresh();
+  };
+
+  const selectSimilar = (actionType: string) => {
+    if (!items) return;
+    const matching = items.filter((a) => a.status === "PENDING" && a.action_type === actionType);
+    setSelectedIds(new Set(matching.map((a) => a.id)));
+    toast.info(`Selected ${matching.length} similar items`);
+  };
+
+  const runGroupRevise = async () => {
+    const instruction = groupReviseInstruction.trim();
+    if (!instruction || selectedIds.size === 0 || groupReviseBusy) return;
+    setGroupReviseBusy(true);
+    try {
+      const res = await api.batchReviseApprovals(Array.from(selectedIds), instruction);
+      if (res.failed === 0) {
+        toast.success(`JJ revised all ${res.revised} selected drafts!`);
+      } else {
+        toast.warning(`Revised ${res.revised} of ${res.total} drafts (${res.failed} failed).`);
+      }
+      setGroupReviseInstruction("");
+      setGroupReviseOpen(false);
+      setSelectedIds(new Set());
+      refresh();
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Could not revise selected drafts.");
+    } finally {
+      setGroupReviseBusy(false);
+    }
   };
 
   // Step 1.5: Suggestions
@@ -630,6 +662,18 @@ export default function ApprovalsPage() {
                     <span className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${isJobApply ? "bg-primary/20 text-primary border border-primary/30" : "bg-muted text-muted-foreground"}`}>
                       {approvalKind(a.action_type).badge}
                     </span>
+                    {pending && items && items.filter((x) => x.status === "PENDING" && x.action_type === a.action_type).length >= 2 && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          selectSimilar(a.action_type);
+                        }}
+                        className="rounded-full border border-primary/30 bg-primary/5 px-2 py-0.5 text-[11px] font-medium text-primary hover:bg-primary/15 cursor-pointer"
+                      >
+                        Select all similar ({items.filter((x) => x.status === "PENDING" && x.action_type === a.action_type).length})
+                      </button>
+                    )}
                     {!pending && <StatusBadge status={a.status} />}
                   </div>
                   <span className="text-xs text-muted-foreground">{timeAgo(a.created_at)}</span>
@@ -1058,13 +1102,83 @@ export default function ApprovalsPage() {
         </Button>
         <Button
           size="sm"
+          variant="outline"
+          className="h-8 gap-1.5 border-primary/40 bg-primary/5 text-xs text-primary hover:bg-primary/10 cursor-pointer"
+          onClick={() => setGroupReviseOpen(true)}
+          disabled={batchRunning || groupReviseBusy}
+        >
+          <Sparkles className="size-3.5" />
+          Revise with JJ
+        </Button>
+        <Button
+          size="sm"
           className="h-8 bg-primary text-xs font-medium text-primary-foreground hover:bg-primary/90 cursor-pointer"
-          disabled={batchRunning}
+          disabled={batchRunning || groupReviseBusy}
           onClick={runBatchApprove}
         >
           {batchRunning ? <Loader2 className="size-3.5 animate-spin" /> : <Check className="size-3.5" />}
           Approve selected ({selectedIds.size})
         </Button>
+      </div>
+    )}
+
+    {groupReviseOpen && (
+      <div
+        data-testid="group-revise-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Grouped Draft Revision"
+        className="fixed inset-0 z-50 flex items-center justify-center bg-background/80 backdrop-blur-xs p-4"
+      >
+        <div className="w-full max-w-lg rounded-2xl border border-primary/30 bg-card p-6 shadow-2xl space-y-4">
+          <div className="flex items-center justify-between border-b pb-3">
+            <div className="flex items-center gap-2">
+              <Sparkles className="size-5 text-primary" />
+              <h3 className="text-base font-semibold text-foreground">
+                Grouped Draft Revision ({selectedIds.size} selected)
+              </h3>
+            </div>
+            <Button
+              size="sm"
+              variant="ghost"
+              className="h-8 w-8 p-0"
+              disabled={groupReviseBusy}
+              onClick={() => setGroupReviseOpen(false)}
+            >
+              <X className="size-4" />
+            </Button>
+          </div>
+          <p className="text-xs text-muted-foreground">
+            Give JJ one instruction to fix the same mistake or apply the same formatting across all {selectedIds.size} selected drafts.
+          </p>
+          <Textarea
+            placeholder="e.g., add EchoTales details as well, and put ComputeHive and EchoTales on separate lines..."
+            rows={4}
+            value={groupReviseInstruction}
+            onChange={(e) => setGroupReviseInstruction(e.target.value)}
+            disabled={groupReviseBusy}
+            className="text-sm bg-background/90"
+          />
+          <div className="flex justify-end gap-2">
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={groupReviseBusy}
+              onClick={() => setGroupReviseOpen(false)}
+            >
+              Cancel
+            </Button>
+            <Button
+              size="sm"
+              className="gap-1.5"
+              disabled={groupReviseBusy || !groupReviseInstruction.trim() || selectedIds.size === 0}
+              onClick={runGroupRevise}
+            >
+              {groupReviseBusy ? <Loader2 className="size-3.5 animate-spin" /> : <Sparkles className="size-3.5" />}
+              {groupReviseBusy ? `Revising ${selectedIds.size} drafts...` : `Revise ${selectedIds.size} Drafts`}
+            </Button>
+          </div>
+        </div>
       </div>
     )}
 

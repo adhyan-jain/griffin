@@ -147,6 +147,7 @@ var routeExcluded = map[string]string{
 	"PUT /api/v1/dsa/settings":                     "a pure preference form on the DSA page",
 	"POST /api/v1/approvals/{id}/chat":             "model-assisted rewrite inside the Approvals UI (edit_approval edits the text)",
 	"POST /api/v1/approvals/{id}/revise":           "model-assisted rewrite inside the Approvals UI (edit_approval edits the text)",
+	"POST /api/v1/approvals/batch-revise":          "grouped model-assisted rewrite inside the Approvals UI",
 	// background ingestion run by routines
 	"POST /api/v1/inbox/sync":    "the phone/laptop posts mail batches; routines run it",
 	"POST /api/v1/discovery/run": "a job-board sweep run by the scheduled discovery routine",
