@@ -375,7 +375,7 @@ func (r *PostgresApprovalRepository) UpdateApprovalPayload(ctx context.Context, 
 				taskObj[k] = v
 			}
 			if updatedTaskInput, err := json.Marshal(taskObj); err == nil {
-				if _, err := tx.Exec(ctx, `UPDATE tasks SET input_payload = $1, updated_at = $2 WHERE id = $3`, updatedTaskInput, now, a.TaskID); err != nil {
+				if _, err := tx.Exec(ctx, `UPDATE tasks SET input_payload = $1, updated_at = $2 WHERE id = $3`, json.RawMessage(updatedTaskInput), now, a.TaskID); err != nil {
 					return nil, fmt.Errorf("update task payload: %w", err)
 				}
 			}
