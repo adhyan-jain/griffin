@@ -1366,3 +1366,5 @@ The boundary fix deployed in Lambda version 81 and the EC2 worker from commit `e
 ### ADR-151. Defer model work for a known provider quota window
 
 The live AGY CLI listed models but a bounded synthetic inference returned `RESOURCE_EXHAUSTED` with an individual quota reset in about 76 hours. The provider adapter must recognize that exact response, expose the bounded reset interval, and avoid launching another CLI process during the interval. A claimed task that needs inference returns to `RETRYING` with `waiting_reason=provider_quota` and `scheduled_for` at the reset time. The transaction closes its attempt and records a provider-wait event without increasing `retry_count`; deterministic code work continues before the provider boundary. A transient rate limit without a reset time uses a 15-minute wait. No paid fallback is introduced. Retry after the window is a new attempt, and success must still be verified.
+
+This behavior shipped from commit `6c4f24f` in Lambda version 82 and the EC2 worker after a passing full Go suite and backend smoke checks. The quota reset and a successful hosted run remain observed gates.
