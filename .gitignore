@@ -20,6 +20,7 @@ web/.next/
 web/out/
 
 build/
+/graphify-out/
 
 # More secrets and machine-local files
 .env.*
