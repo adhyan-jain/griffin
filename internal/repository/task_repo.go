@@ -479,6 +479,22 @@ func (r *PostgresTaskRepository) CompleteTask(ctx context.Context, taskID uuid.U
 	if err != nil {
 		return err
 	}
+	if publication := domain.CompletedJobPublication(completed, output); publication != nil {
+		var ownsConversation bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM agent_conversations WHERE id=$1 AND user_id=$2)`,
+			publication.ConversationID, completed.UserID).Scan(&ownsConversation); err != nil {
+			return err
+		}
+		if !ownsConversation {
+			return fmt.Errorf("publish job result: %w", domain.ErrForbidden)
+		}
+		_, err := tx.Exec(ctx, `INSERT INTO agent_turns(id,conversation_id,user_id,role,text)
+		    VALUES($1,$2,$3,'assistant',$4) ON CONFLICT(id) DO NOTHING`,
+			publication.ID, publication.ConversationID, completed.UserID, publication.Text)
+		if err != nil {
+			return fmt.Errorf("publish job result: %w", err)
+		}
+	}
 	if next := domain.NextCadenceTask(completed, now); next != nil {
 		if _, err := NewPostgresTaskRepository(tx).CreateTask(ctx, next); err != nil {
 			return fmt.Errorf("create recurring successor: %w", err)

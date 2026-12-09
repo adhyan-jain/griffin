@@ -356,3 +356,7 @@ Task completion previously committed before the service unblocked dependent task
 Recurring tasks previously created their next occurrence after completion committed, leaving a crash gap and allowing duplicate follow-ups if callbacks repeated. Successful completion now saves the successor in the same transaction, using a stable ID per preceding occurrence. Tests exercise direct repository completion without callbacks, repeated scheduling, and rollback on a rejected successor insert.
 
 The dependency and successful-completion recurrence guarantees deployed from `b4d8c39` to Lambda version 83 and the worker, with passing full Go checks and backend health checks. Release evidence is in [the pipeline audit](docs/pipeline-audit.md#durable-dependency-and-recurrence-release).
+
+### December 10, 2026 — Successful job replies survive process loss
+
+Background jobs had deterministic result IDs but appended their reply only after completion committed. The repository now inserts the reply before committing successful completion and verifies the conversation owner. Integration tests directly complete the task without service callbacks, reject a different owner and inject a turn write failure to verify rollback. Failed-job notices and interactive JJ publication remain outstanding.
