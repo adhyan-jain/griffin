@@ -401,6 +401,30 @@ func (r *PostgresTaskRepository) RenewLease(ctx context.Context, taskID uuid.UUI
 }
 
 func (r *PostgresTaskRepository) CompleteTask(ctx context.Context, taskID uuid.UUID, workerID string, output json.RawMessage) error {
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("begin completion: %w", err)
+	}
+	defer tx.Rollback(ctx)
+	// Serialize parents that share a waiting child. A separate statement after
+	// this lock sees previously committed parent completions under READ COMMITTED.
+	rows, err := tx.Query(ctx, `SELECT t.id FROM tasks t
+        WHERE t.id IN (SELECT task_id FROM task_dependencies WHERE depends_on_task_id=$1)
+        ORDER BY t.id FOR UPDATE`, taskID)
+	if err != nil {
+		return fmt.Errorf("lock completion dependents: %w", err)
+	}
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return err
+		}
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
 	now := time.Now().UTC()
 	if output == nil {
 		output = json.RawMessage("{}")
@@ -431,14 +455,27 @@ func (r *PostgresTaskRepository) CompleteTask(ctx context.Context, taskID uuid.U
                jsonb_build_object('claim_generation',claim_generation,'worker_id',$4::text)
         FROM completed
     `
-	cmd, err := r.pool.Exec(ctx, query, output, now, taskID, workerID, domain.TaskClaimGeneration(ctx, taskID))
+	cmd, err := tx.Exec(ctx, query, output, now, taskID, workerID, domain.TaskClaimGeneration(ctx, taskID))
 	if err != nil {
 		return fmt.Errorf("complete task: %w", err)
 	}
 	if cmd.RowsAffected() == 0 {
 		return domain.ErrLeaseExpired
 	}
-	return nil
+	_, err = tx.Exec(ctx, `WITH released AS (
+        UPDATE tasks child SET status='QUEUED', updated_at=now()
+        WHERE child.status='WAITING_FOR_DEPENDENCY'
+          AND EXISTS (SELECT 1 FROM task_dependencies d WHERE d.task_id=child.id AND d.depends_on_task_id=$1)
+          AND NOT EXISTS (SELECT 1 FROM task_dependencies d JOIN tasks parent ON parent.id=d.depends_on_task_id
+                          WHERE d.task_id=child.id AND parent.status <> 'COMPLETED')
+        RETURNING child.id,child.user_id
+    ) INSERT INTO task_events(task_id,user_id,event_type,message,metadata)
+      SELECT id,user_id,'STATUS_CHANGE','Dependencies fulfilled; task transitioned to QUEUED',
+             jsonb_build_object('completed_parent_id',$1::uuid) FROM released`, taskID)
+	if err != nil {
+		return fmt.Errorf("release completion dependents: %w", err)
+	}
+	return tx.Commit(ctx)
 }
 
 func (r *PostgresTaskRepository) FailTask(ctx context.Context, taskID uuid.UUID, workerID string, reason string, retryable bool, backoff time.Duration) error {

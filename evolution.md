@@ -346,3 +346,7 @@ The quota-aware path shipped in Lambda version 82 and the worker; both backend h
 ### December 10, 2026 — Named Spotify voice requests
 
 The owner confirmed voice opening Spotify worked but named-song playback failed. Android had a local open-app command and generic media keys, with no named-song command. Added a typed parser route and Spotify play-from-search intent with honest spoken feedback. This path requires an updated Android APK; AWS and Vercel releases cannot update the installed phone app.
+
+### December 10, 2026 — Remove the dependency release crash gap
+
+Task completion previously committed before the service unblocked dependent tasks. A crash could leave a completed parent with a waiting child. Moved release and its audit event into the repository completion transaction. Repeated concurrent-parent tests verify one child release, and an injected event failure verifies rollback of both parent completion and child release. This closes the dependency portion of the durable-effects milestone; chat publication, proposals and recurring follow-ups remain separate work.

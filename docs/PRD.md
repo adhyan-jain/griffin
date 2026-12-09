@@ -735,3 +735,7 @@ Milestones in order; each ends in a demo. "You" marks what only the owner can do
 ### Android Spotify song request follow-up
 
 Named voice requests such as “play Believer on Spotify” now have a local typed route to Android play-from-search. The response describes a request to Spotify, with playback explicitly unconfirmed. Installation of the updated APK and a real song playback check remain pending.
+
+### Durable completion progress
+
+Dependency release now commits in the same PostgreSQL transaction as parent completion and the corresponding status events. Shared children are serialized across concurrent parent completions. Remaining completion-effect work includes durable chat publication, proposal creation and recurring follow-ups.

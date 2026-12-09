@@ -1372,3 +1372,7 @@ This behavior shipped from commit `6c4f24f` in Lambda version 82 and the EC2 wor
 ### ADR-152. Route named Spotify voice requests directly on Android
 
 Parse “play <query> on/in/using Spotify” into a typed phone command and send an explicit package-scoped Android play-from-search intent. Preserve generic media play/resume commands. Speak that Spotify was asked to play the query; intent acceptance does not prove audible playback or the selected track. Report missing handlers and blocked intents explicitly. Device installation and actual playback remain acceptance gates.
+
+### ADR-153. Commit dependency release with task completion
+
+The PostgreSQL completion repository now locks dependent tasks in UUID order before accepting the parent completion. In the same transaction it completes the parent, releases children whose prerequisites are all completed, and writes their status events. Separate statements after acquiring the shared-child lock ensure concurrent parent completions observe committed prerequisites under READ COMMITTED. A rejected claim or event failure rolls back the transaction. The service callback remains compatible for alternate repositories; PostgreSQL no longer relies on it for dependency release. Other completion effects still require durable replay.
