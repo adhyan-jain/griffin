@@ -32,8 +32,8 @@ func (f *fakeAgent) BrainContext(context.Context, uuid.UUID, uuid.UUID) (string,
 func (f *fakeAgent) RecordUserTurn(_ context.Context, _, _ uuid.UUID, _ string) (uuid.UUID, error) {
 	return uuid.New(), nil
 }
-func (f *fakeAgent) PrepareJJTurn(_ context.Context, _ *domain.Task, rawOutput json.RawMessage) (json.RawMessage, func(context.Context) error, error) {
-	return rawOutput, nil, nil
+func (f *fakeAgent) PrepareJJTurn(_ context.Context, _ *domain.Task, rawOutput json.RawMessage) (json.RawMessage, *domain.CompletionPublication, func(context.Context) error, error) {
+	return rawOutput, nil, nil, nil
 }
 func (f *fakeAgent) FailJJTurn(_ context.Context, _ *domain.Task, _ string) (json.RawMessage, error) {
 	if f.res != nil {

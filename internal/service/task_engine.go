@@ -46,7 +46,7 @@ type TaskEngine struct {
 	// onPostingMissing is told when an application draft says its posting does not exist, so the listing is closed.
 	onPostingMissing func(ctx context.Context, userID uuid.UUID, company, role string)
 	// prepareJJTurn transforms a completed JJ turn output (grounding check, actions, turn append).
-	prepareJJTurn func(ctx context.Context, task *domain.Task, output json.RawMessage) (json.RawMessage, func(context.Context) error, error)
+	prepareJJTurn func(ctx context.Context, task *domain.Task, output json.RawMessage) (json.RawMessage, *domain.CompletionPublication, func(context.Context) error, error)
 	// onAgentJobComplete posts the finished job report to the origin chat.
 	onAgentJobComplete func(ctx context.Context, task *domain.Task, output json.RawMessage) error
 	// onAgentJobFail posts the failed job notice to the origin chat.
@@ -106,7 +106,7 @@ func (e *TaskEngine) OnApplicationApproved(f func(ctx context.Context, a *domain
 }
 
 // OnPrepareJJTurn sets what happens when a JJ turn task completes.
-func (e *TaskEngine) OnPrepareJJTurn(f func(ctx context.Context, task *domain.Task, output json.RawMessage) (json.RawMessage, func(context.Context) error, error)) {
+func (e *TaskEngine) OnPrepareJJTurn(f func(ctx context.Context, task *domain.Task, output json.RawMessage) (json.RawMessage, *domain.CompletionPublication, func(context.Context) error, error)) {
 	e.prepareJJTurn = f
 }
 
@@ -309,6 +309,7 @@ func (e *TaskEngine) CompleteTask(ctx context.Context, taskID uuid.UUID, workerI
 		return errors.Join(domain.ErrValidation, errors.New("task output is empty: a task cannot be completed without a result"))
 	}
 	var publish func(context.Context) error
+	var publication *domain.CompletionPublication
 	task, err := e.taskRepo.GetTaskByID(ctx, taskID)
 	if err != nil {
 		return err
@@ -321,12 +322,19 @@ func (e *TaskEngine) CompleteTask(ctx context.Context, taskID uuid.UUID, workerI
 		}
 	}
 	if e.prepareJJTurn != nil && domain.IsJJTurn(task) {
-		output, publish, err = e.prepareJJTurn(ctx, task, output)
+		output, publication, publish, err = e.prepareJJTurn(ctx, task, output)
 		if err != nil {
 			return err
 		}
 	}
-	if err := e.taskRepo.CompleteTask(ctx, taskID, workerID, output); err != nil {
+	if writer, ok := e.taskRepo.(interface {
+		CompleteTaskWithPublication(context.Context, uuid.UUID, string, json.RawMessage, *domain.CompletionPublication) error
+	}); ok && publication != nil {
+		if err := writer.CompleteTaskWithPublication(ctx, taskID, workerID, output, publication); err != nil {
+			return fmt.Errorf("task_engine: complete with publication: %w", err)
+		}
+		publish = nil // PostgreSQL also removed this task's working-set checkpoint atomically.
+	} else if err := e.taskRepo.CompleteTask(ctx, taskID, workerID, output); err != nil {
 		return fmt.Errorf("task_engine: complete task: %w", err)
 	}
 	if e.onPostingMissing != nil && task != nil && domain.IsApplyTask(task.InputPayload) && domain.PostingNotFound(domain.OutputText(output)) {

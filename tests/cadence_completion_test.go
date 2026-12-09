@@ -52,3 +52,25 @@ func TestRecurringSuccessorFailureRollsBackCompletion(t *testing.T) {
 	require.Equal(t, domain.TaskStatusRunning, current.Status)
 	require.Nil(t, current.CompletedAt)
 }
+
+func TestFailedCadenceHasOneSuccessorAcrossManualResume(t *testing.T) {
+	env := SetupTestEnv(t)
+	defer env.Teardown()
+	ctx := context.Background()
+	owner := CreateTestUser(t, env.DB, "cadence_resume@example.com")
+	task, err := env.Engine.CreateTask(ctx, &domain.Task{UserID: owner, Title: "Routine", Goal: "check", InputPayload: json.RawMessage(`{"cadence":"every 2 hours"}`)}, nil)
+	require.NoError(t, err)
+	_, err = env.TaskRepo.ClaimTaskByID(ctx, task.ID, "worker", time.Minute)
+	require.NoError(t, err)
+	require.NoError(t, env.TaskRepo.FailTask(ctx, task.ID, "worker", "fixture failure", false, 0))
+	expected := domain.NextCadenceTask(task, time.Now())
+	_, err = env.TaskRepo.GetTaskByID(ctx, expected.ID)
+	require.NoError(t, err)
+	require.NoError(t, env.TaskRepo.ResumeTask(ctx, task.ID))
+	_, err = env.TaskRepo.ClaimTaskByID(ctx, task.ID, "worker", time.Minute)
+	require.NoError(t, err)
+	require.NoError(t, env.TaskRepo.CompleteTask(ctx, task.ID, "worker", json.RawMessage(`{"response":"recovered"}`)))
+	var n int
+	require.NoError(t, env.DB.Pool.QueryRow(ctx, `SELECT count(*) FROM tasks WHERE input_payload->>'follow_up_of'=$1`, task.ID.String()).Scan(&n))
+	require.Equal(t, 1, n)
+}

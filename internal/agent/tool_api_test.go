@@ -136,7 +136,7 @@ func TestCompleteJJTurn_GroundingAndActions(t *testing.T) {
 	// 1. Grounded statement: "I found Target Task."
 	// 2. Ungrounded action statement: "I have deleted your account."
 	rawOut := json.RawMessage(`{"response":"I found Target Task. I have deleted your account."}`)
-	completedOut, publish, err := e.agent.PrepareJJTurn(ctx, task, rawOut)
+	completedOut, _, publish, err := e.agent.PrepareJJTurn(ctx, task, rawOut)
 	if err != nil {
 		t.Fatalf("CompleteJJTurn failed: %v", err)
 	}

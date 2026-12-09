@@ -485,8 +485,8 @@ func (s *stubChatAgent) BrainContext(ctx context.Context, userID, convID uuid.UU
 func (s *stubChatAgent) RecordUserTurn(ctx context.Context, userID, convID uuid.UUID, message string) (uuid.UUID, error) {
 	return uuid.New(), nil
 }
-func (s *stubChatAgent) PrepareJJTurn(ctx context.Context, task *domain.Task, rawOutput json.RawMessage) (json.RawMessage, func(context.Context) error, error) {
-	return rawOutput, nil, nil
+func (s *stubChatAgent) PrepareJJTurn(ctx context.Context, task *domain.Task, rawOutput json.RawMessage) (json.RawMessage, *domain.CompletionPublication, func(context.Context) error, error) {
+	return rawOutput, nil, nil, nil
 }
 func (s *stubChatAgent) FailJJTurn(ctx context.Context, task *domain.Task, reason string) (json.RawMessage, error) {
 	return nil, nil

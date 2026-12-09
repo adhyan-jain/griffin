@@ -374,3 +374,11 @@ Added a persistent reservation ledger and provider-neutral gateway before connec
 ### December 10, 2026 — Shared chat-store owner check
 
 A synthetic regression demonstrated that a privileged chat-store caller could append a turn bearing one user ID to another user’s conversation. RLS on agent_turns checked the turn owner but did not prove conversation ownership. The shared store now verifies and locks the destination conversation and rejects conflicting reply identities. The test failed before the fix and passed afterward.
+
+### December 10, 2026 — Grounded interactive replies commit atomically
+
+JJ grounding remains before completion, but the prepared chat turn now travels separately from model output into the task completion transaction. This removes the crash gap between a completed task and its visible reply. A targeted checkpoint deletion avoids overwriting another task’s newer conversation state. The real grounding/store integration test verifies reply publication, checkpoint preservation and rollback on injected turn-write failure. This change is pending deployment alongside the staged migration-33 release gate.
+
+### December 10, 2026 — Failed routines and manual resume
+
+Extended cadence durability from successful completion to terminal failure. Replaying a previously failed occurrence revealed that blindly inserting its deterministic successor would abort a resumed completion. The repository now isolates duplicate insertion in a savepoint and verifies the existing successor belongs to the same owner and predecessor. The manual-resume integration test passed five isolated runs.

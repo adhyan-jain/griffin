@@ -134,7 +134,7 @@ func (a *Agent) RunTool(ctx context.Context, task *domain.Task, name string, arg
 // CompleteJJTurn validates the output of a completed JJ turn against evidence recorded during tool calls,
 // drops unsupported statements, appends the assistant turn to the conversation, and returns the grounded
 // output payload with actions.
-func (a *Agent) PrepareJJTurn(ctx context.Context, task *domain.Task, rawOutput json.RawMessage) (json.RawMessage, func(context.Context) error, error) {
+func (a *Agent) PrepareJJTurn(ctx context.Context, task *domain.Task, rawOutput json.RawMessage) (json.RawMessage, *domain.CompletionPublication, func(context.Context) error, error) {
 	var p struct {
 		Kind           string `json:"kind"`
 		ConversationID string `json:"conversation_id"`
@@ -159,7 +159,7 @@ func (a *Agent) PrepareJJTurn(ctx context.Context, task *domain.Task, rawOutput 
 
 	conv, err := a.Store.GetConversation(ctx, task.UserID, convID)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 
 	var actions []Action
@@ -209,7 +209,15 @@ func (a *Agent) PrepareJJTurn(ctx context.Context, task *domain.Task, rawOutput 
 		}
 		return nil
 	}
-	return result, publish, nil
+	serializedActions, err := json.Marshal(actions)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	if actions == nil {
+		serializedActions = []byte("[]")
+	}
+	publication := &domain.CompletionPublication{ID: turnID, ConversationID: convID, Text: reply, Actions: serializedActions}
+	return result, publication, publish, nil
 }
 
 // FailJJTurn handles failure (agy error, timeout, or lease expiry) by running the Gemini fallback:

@@ -1400,3 +1400,11 @@ Migration 33 adds owner-scoped monthly budget-lock rows and invocation reservati
 ### ADR-158. Validate conversation ownership at the shared chat-store boundary
 
 PGStore.AppendTurn now locks and verifies the target conversation owner before writing a turn, including system-role callers. A duplicate turn ID is accepted only when it already belongs to the same conversation and owner. This preserves retry idempotency without allowing reply identity to cross conversations. The operation is transactional and works inside scoped user transactions through savepoints.
+
+### ADR-159. Persist grounded JJ replies and checkpoint cleanup with completion
+
+The trusted grounding layer now returns a separate prepared publication object alongside public task output. The PostgreSQL completion writer accepts that object through a narrow optional method, verifies a JJ task, deterministic turn identity and conversation owner, inserts the assistant turn and removes only this task’s working-set checkpoint in the completion transaction. Executor-provided JSON cannot supply the publication object. Other active task checkpoints and working-set fields are preserved with a targeted JSONB update. In-memory or alternate repositories retain the existing callback fallback. No model or external action is invoked during publication.
+
+### ADR-160. Persist cadence continuation on terminal failure and reuse existing successors
+
+The terminal failure transaction now saves a cadence successor with the same deterministic identity used by successful completion. A savepoint contains duplicate insertion so a manually resumed prior occurrence can finish even when its successor already exists. Reuse requires matching owner and predecessor linkage. Intermediate retries create no successor. Expiry-triggered recurrence still needs its own transactional path.

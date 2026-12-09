@@ -401,6 +401,14 @@ func (r *PostgresTaskRepository) RenewLease(ctx context.Context, taskID uuid.UUI
 }
 
 func (r *PostgresTaskRepository) CompleteTask(ctx context.Context, taskID uuid.UUID, workerID string, output json.RawMessage) error {
+	return r.completeTask(ctx, taskID, workerID, output, nil)
+}
+
+func (r *PostgresTaskRepository) CompleteTaskWithPublication(ctx context.Context, taskID uuid.UUID, workerID string, output json.RawMessage, publication *domain.CompletionPublication) error {
+	return r.completeTask(ctx, taskID, workerID, output, publication)
+}
+
+func (r *PostgresTaskRepository) completeTask(ctx context.Context, taskID uuid.UUID, workerID string, output json.RawMessage, publication *domain.CompletionPublication) error {
 	tx, err := r.pool.Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("begin completion: %w", err)
@@ -479,6 +487,29 @@ func (r *PostgresTaskRepository) CompleteTask(ctx context.Context, taskID uuid.U
 	if err != nil {
 		return err
 	}
+	if publication != nil {
+		if !domain.IsJJTurn(completed) || publication.ConversationID == uuid.Nil || publication.ID != uuid.NewSHA1(uuid.NameSpaceOID, []byte("jj-turn-result:"+taskID.String())) {
+			return domain.ErrValidation
+		}
+		var actions []json.RawMessage
+		if json.Unmarshal(publication.Actions, &actions) != nil {
+			return domain.ErrValidation
+		}
+		var owner uuid.UUID
+		if err := tx.QueryRow(ctx, `SELECT user_id FROM agent_conversations WHERE id=$1 FOR KEY SHARE`, publication.ConversationID).Scan(&owner); err != nil {
+			return err
+		}
+		if owner != completed.UserID {
+			return domain.ErrForbidden
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO agent_turns(id,conversation_id,user_id,role,text,actions)
+          VALUES($1,$2,$3,'assistant',$4,$5) ON CONFLICT(id) DO NOTHING`, publication.ID, publication.ConversationID, owner, publication.Text, publication.Actions); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE agent_conversations SET working_set=working_set #- ARRAY['task_turns',$2],updated_at=now() WHERE id=$1 AND user_id=$3`, publication.ConversationID, taskID.String(), owner); err != nil {
+			return err
+		}
+	}
 	if err := NewPostgresTaskRepository(tx).publishJob(ctx, completed, domain.CompletedJobPublication(completed, output)); err != nil {
 		return err
 	}
@@ -490,8 +521,8 @@ func (r *PostgresTaskRepository) CompleteTask(ctx context.Context, taskID uuid.U
 		}
 	}
 	if next := domain.NextCadenceTask(completed, now); next != nil {
-		if _, err := NewPostgresTaskRepository(tx).CreateTask(ctx, next); err != nil {
-			return fmt.Errorf("create recurring successor: %w", err)
+		if err := NewPostgresTaskRepository(tx).ensureCadenceSuccessor(ctx, completed, next); err != nil {
+			return err
 		}
 	}
 	return tx.Commit(ctx)
@@ -563,6 +594,11 @@ func (r *PostgresTaskRepository) FailTask(ctx context.Context, taskID uuid.UUID,
 	if failed.Status == domain.TaskStatusFailed {
 		if err := NewPostgresTaskRepository(tx).publishJob(ctx, failed, domain.FailedJobPublication(failed, reason)); err != nil {
 			return err
+		}
+		if next := domain.NextCadenceTask(failed, now); next != nil {
+			if err := NewPostgresTaskRepository(tx).ensureCadenceSuccessor(ctx, failed, next); err != nil {
+				return err
+			}
 		}
 	}
 	return tx.Commit(ctx)
@@ -1629,4 +1665,33 @@ func (r *PostgresTaskRepository) DueProposalPublications(ctx context.Context) ([
 		ids = append(ids, id)
 	}
 	return ids, rows.Err()
+}
+
+// A savepoint contains a duplicate insert so an already persisted successor
+// cannot abort a resumed task's enclosing completion/failure transaction.
+func (r *PostgresTaskRepository) ensureCadenceSuccessor(ctx context.Context, parent, next *domain.Task) error {
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	_, err = NewPostgresTaskRepository(tx).CreateTask(ctx, next)
+	if err == nil {
+		return tx.Commit(ctx)
+	}
+	if !errors.Is(err, domain.ErrIdempotentConflict) {
+		return err
+	}
+	if err := tx.Rollback(ctx); err != nil {
+		return err
+	}
+	existing, err := r.GetTaskByID(ctx, next.ID)
+	if err != nil {
+		return err
+	}
+	var payload map[string]any
+	if existing.UserID != parent.UserID || json.Unmarshal(existing.InputPayload, &payload) != nil || payload[domain.FollowUpOfKey] != parent.ID.String() {
+		return domain.ErrConflict
+	}
+	return nil
 }
