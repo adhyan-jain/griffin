@@ -103,3 +103,26 @@ func TestAgentActionApprovalRunsPayloadOnce(t *testing.T) {
 	require.Error(t, err)
 	require.Len(t, ran, 1)
 }
+
+func TestAgentStoreRejectsCrossOwnerTurnAndConflictingIdentity(t *testing.T) {
+	env := SetupTestEnv(t)
+	defer env.Teardown()
+	ctx := context.Background()
+	owner := CreateTestUser(t, env.DB, "turn_owner@example.com")
+	other := CreateTestUser(t, env.DB, "turn_other@example.com")
+	store := agent.NewPGStore(env.DB.Pool)
+	conv := &agent.Conversation{ID: uuid.New(), UserID: owner}
+	require.NoError(t, store.SaveConversation(ctx, conv))
+	require.Error(t, store.AppendTurn(ctx, &agent.Turn{ID: uuid.New(), ConversationID: conv.ID, UserID: other, Role: "assistant", Text: "injected"}))
+	turn := &agent.Turn{ID: uuid.New(), ConversationID: conv.ID, UserID: owner, Role: "assistant", Text: "original"}
+	require.NoError(t, store.AppendTurn(ctx, turn))
+	require.NoError(t, store.AppendTurn(ctx, turn))
+	second := &agent.Conversation{ID: uuid.New(), UserID: owner}
+	require.NoError(t, store.SaveConversation(ctx, second))
+	duplicate := *turn
+	duplicate.ConversationID = second.ID
+	require.Error(t, store.AppendTurn(ctx, &duplicate))
+	rows, err := store.RecentTurns(ctx, owner, conv.ID, 20)
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+}

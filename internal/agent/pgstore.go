@@ -65,13 +65,35 @@ func (s *PGStore) AppendTurn(ctx context.Context, t *Turn) error {
 	if t.Actions == nil {
 		actions = []byte("[]")
 	}
-	if _, err := s.pool.Exec(ctx, `
-		INSERT INTO agent_turns (id, conversation_id, user_id, role, text, tool_calls, actions) VALUES ($1,$2,$3,$4,$5,$6,$7)
-		ON CONFLICT (id) DO NOTHING`,
-		t.ID, t.ConversationID, t.UserID, t.Role, t.Text, string(calls), string(actions)); err != nil {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	var owner uuid.UUID
+	if err := tx.QueryRow(ctx, `SELECT user_id FROM agent_conversations WHERE id=$1 FOR KEY SHARE`, t.ConversationID).Scan(&owner); err != nil {
+		return fmt.Errorf("store turn conversation: %w", err)
+	}
+	if owner != t.UserID {
+		return errors.New("store turn: conversation belongs to another owner")
+	}
+	tag, err := tx.Exec(ctx, `
+        INSERT INTO agent_turns(id,conversation_id,user_id,role,text,tool_calls,actions)
+        VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT(id) DO NOTHING`,
+		t.ID, t.ConversationID, t.UserID, t.Role, t.Text, string(calls), string(actions))
+	if err != nil {
 		return fmt.Errorf("store turn: %w", err)
 	}
-	return nil
+	if tag.RowsAffected() == 0 {
+		var same bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM agent_turns WHERE id=$1 AND conversation_id=$2 AND user_id=$3)`, t.ID, t.ConversationID, t.UserID).Scan(&same); err != nil {
+			return err
+		}
+		if !same {
+			return errors.New("store turn: turn identity belongs to another conversation or owner")
+		}
+	}
+	return tx.Commit(ctx)
 }
 
 func scanTurns(rows pgx.Rows) ([]Turn, error) {

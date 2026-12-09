@@ -751,3 +751,5 @@ Quota-waiting tasks now show “Waiting for provider quota to reset” in the we
 ### Inference gateway foundation (local, not enabled)
 
 Migration 33 and the provider-neutral gateway implement exact integer reservations, concurrent $15 UTC-month cap enforcement, invocation deduplication, actual settlement and unknown-usage holds under owner RLS. Isolated tests cover a real tenant role and dispatch prevention. Pending: populated migration rehearsal, runtime provider adapters, caller migration, model/runtime canaries, alerts, streaming tools and production enablement. Existing paid paths are not yet governed by this ledger.
+
+Shared chat-store writes now verify destination conversation ownership and reject cross-conversation reuse of a turn ID. Identical retries remain idempotent. This checkout change is pending the next backend release; production remains on the qualified migration-32 build.

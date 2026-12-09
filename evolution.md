@@ -370,3 +370,7 @@ Extended atomic job publication to terminal failure notices and tested that inte
 ### December 10, 2026 — Inference budget foundation
 
 Added a persistent reservation ledger and provider-neutral gateway before connecting Bedrock. Twenty concurrent $1 reservations admitted fifteen; unknown usage kept its hold; settlement was idempotent and could release unused funds. Recorded overages blocked subsequent reservations. A real tenant-role test confirmed owner isolation. A synthetic gateway test proved the provider is not invoked when the budget is full or the invocation ID was already reserved. No real model calls were made, and existing paid call sites have not moved to this gateway yet.
+
+### December 10, 2026 — Shared chat-store owner check
+
+A synthetic regression demonstrated that a privileged chat-store caller could append a turn bearing one user ID to another user’s conversation. RLS on agent_turns checked the turn owner but did not prove conversation ownership. The shared store now verifies and locks the destination conversation and rejects conflicting reply identities. The test failed before the fix and passed afterward.
