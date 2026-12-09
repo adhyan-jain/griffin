@@ -65,6 +65,8 @@ Every agent working on Griffin must consult and update these two living ledgers:
 
 ## 4. Current Implementation State
 
+December 10 release state: production is at migration **32**, API Lambda **85**, and the qualified worker revision `3ace88f`. The checkout also contains migration **33**, an unconfigured inference reservation gateway/Bedrock adapter, and later chat/recurrence hardening. Those later backend changes are not deployed. Automatic approval review rejected restoring the encrypted production backup because of the earlier “no restore yet” instruction; explicit local restore approval is pending. Keep that production migration/release gate closed until resolved. APK installation is deferred at the owner's request. [Current evidence](docs/pipeline-audit.md) and [decisions](decisions.md) distinguish deployed behavior from local work.
+
 | Phase / Milestone | Description | Status |
 | :--- | :--- | :--- |
 | **Phase 0** | Architecture & Feasibility Audit (18 architecture documents) | **COMPLETE** |

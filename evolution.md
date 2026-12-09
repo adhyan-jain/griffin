@@ -382,3 +382,7 @@ JJ grounding remains before completion, but the prepared chat turn now travels s
 ### December 10, 2026 — Failed routines and manual resume
 
 Extended cadence durability from successful completion to terminal failure. Replaying a previously failed occurrence revealed that blindly inserting its deterministic successor would abort a resumed completion. The repository now isolates duplicate insertion in a savepoint and verifies the existing successor belongs to the same owner and predecessor. The manual-resume integration test passed five isolated runs.
+
+### December 10, 2026 — Bedrock adapter and CI boundary
+
+Added an unconfigured Bedrock text adapter behind the reservation gateway. Synthetic HTTP tests compare count/inference payloads, enforce max output and medium effort, reject count denial and truncation, and verify a server failure produces one SDK inference attempt. The SDK normally retries; allowing that behind a single reservation could create ambiguous duplicate billing, so inference retries are disabled. Live profile access, matched token counting, typed tool calls and streaming remain unqualified.

@@ -757,3 +757,5 @@ Shared chat-store writes now verify destination conversation ownership and rejec
 Grounded interactive JJ reply publication now has a transactional PostgreSQL path: the task result, assistant turn and per-task checkpoint cleanup commit together. Tests verify another active task’s state survives and injected publication failure rolls back completion. This code remains undeployed while the migration-33 populated restore approval is pending.
 
 Cadence continuation now commits on terminal failure as well as success. Manual resume of an earlier failed occurrence reuses its existing successor, preventing both duplicate routines and an aborted recovered completion. Lease-expiry continuation remains separate work.
+
+Bedrock adapter: text-only CountTokens/Converse implementation and synthetic HTTP tests are complete locally. It remains unconfigured and undeployed. Runtime IAM, supported count target/profile binding, price snapshots, typed tools, streaming, real canaries and caller migration remain open. CI guards direct SDK/HTTP bypasses with an explicit legacy Gemini exception.
