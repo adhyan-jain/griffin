@@ -330,3 +330,7 @@ After approval for an encrypted local backup, the production dump restored into 
 ### December 10, 2026 — First production outcome release
 
 The owner's deployment instruction opened the production change window. The exact candidate fingerprint stayed stable after migrations 28–32, so the guarded repair marked the 114 historical stale attempts as unknown and wrote one audit event per attempt. The API Lambda and EC2 worker were then deployed from the tested release commit, with backend health checks passing. This establishes the database and binary rollout; it does not establish the phone launch receipt, seven live morning briefs, or real source freshness. Those require separate observed runs.
+
+### December 10, 2026 — Close an implicit listing write path
+
+Review after deployment found that the server still converted a completed task's `linkedin_rows` output into a shared listing scan. That bypassed the source-specific sync boundary even though other tracker paths had been tightened. The callback was removed; dedicated sync and opportunity scan code still ingests verified records. A read-only SSM check found the deployed worker service active, its binary present, and AGY CLI version 1.5.27. Authentication and an actual hosted coding run are not yet proven.
