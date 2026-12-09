@@ -1386,3 +1386,5 @@ The dependency and successful-completion recurrence guarantees deployed from `b4
 ### ADR-155. Commit successful background-job replies with completion
 
 For a completed background agent job with an origin conversation, save its deterministic assistant turn in the same PostgreSQL transaction as task completion, dependency release and recurrence. Verify the conversation belongs to the task owner before inserting. A publication write failure or invalid owner boundary rolls back completion. Share the publication ID and text constructor with the existing service callback so retrying the callback cannot create a second reply. This guarantee covers successful background-job reports; failed-job notices and grounded interactive JJ replies still require separate durable publication work. No queue or schema migration is added because both task and conversation data already share PostgreSQL.
+
+The successful background-job publication guarantee shipped in `0e63aca`, Lambda version 84 and the EC2 worker, after passing full Go and backend health checks. See [release evidence](docs/pipeline-audit.md#atomic-successful-background-job-publication).

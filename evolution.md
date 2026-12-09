@@ -360,3 +360,5 @@ The dependency and successful-completion recurrence guarantees deployed from `b4
 ### December 10, 2026 — Successful job replies survive process loss
 
 Background jobs had deterministic result IDs but appended their reply only after completion committed. The repository now inserts the reply before committing successful completion and verifies the conversation owner. Integration tests directly complete the task without service callbacks, reject a different owner and inject a turn write failure to verify rollback. Failed-job notices and interactive JJ publication remain outstanding.
+
+The successful background-job publication guarantee shipped in `0e63aca`, Lambda version 84 and the EC2 worker, after passing full Go and backend health checks. See [release evidence](docs/pipeline-audit.md#atomic-successful-background-job-publication).
