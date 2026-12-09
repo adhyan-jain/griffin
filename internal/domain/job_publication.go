@@ -35,3 +35,19 @@ func CompletedJobPublication(task *Task, output json.RawMessage) *JobPublication
 	}
 	return &JobPublication{ID: uuid.NewSHA1(uuid.NameSpaceOID, []byte("agent-job-result:"+task.ID.String())), ConversationID: origin, Text: text}
 }
+
+// FailedJobPublication uses the same result identity as a successful job reply.
+func FailedJobPublication(task *Task, reason string) *JobPublication {
+	if task == nil || !IsAgentJob(task.Title) {
+		return nil
+	}
+	var p AgentJobPayload
+	if json.Unmarshal(task.InputPayload, &p) != nil {
+		return nil
+	}
+	origin, err := uuid.Parse(p.OriginConversation)
+	if err != nil || origin == uuid.Nil {
+		return nil
+	}
+	return &JobPublication{ID: uuid.NewSHA1(uuid.NameSpaceOID, []byte("agent-job-result:"+task.ID.String())), ConversationID: origin, Text: "Job failed: " + reason}
+}

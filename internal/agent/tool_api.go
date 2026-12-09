@@ -294,21 +294,9 @@ func (a *Agent) CompleteAgentJob(ctx context.Context, task *domain.Task, output 
 
 // FailAgentJob posts the failed job notice to the origin chat.
 func (a *Agent) FailAgentJob(ctx context.Context, task *domain.Task, reason string) error {
-	var p domain.AgentJobPayload
-	if err := json.Unmarshal(task.InputPayload, &p); err != nil || p.OriginConversation == "" {
+	publication := domain.FailedJobPublication(task, reason)
+	if publication == nil {
 		return nil
 	}
-	origin, err := uuid.Parse(p.OriginConversation)
-	if err != nil {
-		return nil
-	}
-	text := "Job failed: " + reason
-	id := uuid.NewSHA1(uuid.NameSpaceOID, []byte("agent-job-result:"+task.ID.String()))
-	return a.Store.AppendTurn(context.WithoutCancel(ctx), &Turn{
-		ID:             id,
-		ConversationID: origin,
-		UserID:         task.UserID,
-		Role:           "assistant",
-		Text:           text,
-	})
+	return a.Store.AppendTurn(context.WithoutCancel(ctx), &Turn{ID: publication.ID, ConversationID: publication.ConversationID, UserID: task.UserID, Role: "assistant", Text: publication.Text})
 }

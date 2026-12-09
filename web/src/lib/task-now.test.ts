@@ -105,3 +105,10 @@ describe("phone launch receipts", () => {
     expect(deriveNow({ ...phoneTask, status: "FAILED", outcome: "externally_unknown" }, [], []).stage).toContain("Launch unconfirmed");
   });
 });
+
+it("shows provider quota wait without presenting it as an active retry", () => {
+  expect(deriveNow({ ...task, status: "RETRYING", waiting_reason: "provider_quota", retry_count: 0 }, [], []).stage)
+    .toBe("Waiting for provider quota to reset");
+  expect(deriveNow({ ...task, status: "COMPLETED", waiting_reason: "provider_quota" }, [], []).stage)
+    .toBe("Finished");
+});

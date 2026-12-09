@@ -743,3 +743,7 @@ Dependency release now commits in the same PostgreSQL transaction as parent comp
 Recurring tasks: successful completion now persists the next occurrence atomically and deduplicates repeated scheduling by stable successor identity. Remaining durable effects include chat publication, proposals, and follow-ups after permanent failure or expiry.
 
 Successful background-agent job reports now commit with task completion and use a shared deterministic reply identity. Cross-owner conversation destinations and failed reply writes abort completion. Interactive JJ replies, failed-job notices and proposal replay remain pending durable effects.
+
+Terminal background-job failure notices now commit with the failure transition; intermediate retries publish nothing. Proposal publication persists an operation at completion and retries through the scheduler, with stable identities preventing duplicate approvals after partial writes or owner decisions. Interactive JJ turns and notification delivery remain outstanding durable effects.
+
+Quota-waiting tasks now show “Waiting for provider quota to reset” in the web task stage instead of implying an active retry. The focused frontend tests and TypeScript check pass.

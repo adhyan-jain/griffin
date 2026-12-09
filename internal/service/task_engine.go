@@ -681,14 +681,17 @@ func (e *TaskEngine) ApprovedApproval(ctx context.Context, task *domain.Task, ac
 // Approvals page. Each is a child that depends on the proposing task and waits for approval; approving it runs it,
 // rejecting it cancels it. A proposal that is already waiting (the same title) is not made twice, so a daily
 // routine does not pile up copies. It never blocks the proposing task from completing.
-func (e *TaskEngine) createProposals(ctx context.Context, taskID uuid.UUID, output json.RawMessage) {
+func (e *TaskEngine) createProposals(ctx context.Context, taskID uuid.UUID, output json.RawMessage) error {
 	parent, err := e.taskRepo.GetTaskByID(ctx, taskID)
-	if err != nil || parent == nil || !domain.IsProposingTask(parent) {
-		return
+	if err != nil {
+		return err
+	}
+	if parent == nil || !domain.IsProposingTask(parent) {
+		return nil
 	}
 	proposals := domain.ParseProposals(domain.OutputText(output))
 	if len(proposals) == 0 {
-		return
+		return nil
 	}
 	waiting := map[string]bool{}
 	st := domain.TaskStatusAwaitingApproval
@@ -697,6 +700,8 @@ func (e *TaskEngine) createProposals(ctx context.Context, taskID uuid.UUID, outp
 		for _, t := range held {
 			waiting[strings.ToLower(t.Title)] = true
 		}
+	} else {
+		return lerr
 	}
 	outreach := domain.IsOutreachTask(parent)
 	var rejected []string
@@ -717,7 +722,7 @@ func (e *TaskEngine) createProposals(ctx context.Context, taskID uuid.UUID, outp
 			p.Goal, p.Act = domain.OutreachManualGoal(*p.Contact, p.Resume), false
 		}
 		child := &domain.Task{
-			ID: uuid.New(), UserID: parent.UserID, ParentID: &parent.ID, Title: p.Title, Goal: p.Goal,
+			ID: uuid.NewSHA1(uuid.NameSpaceOID, []byte("proposal:"+parent.ID.String()+":"+strings.ToLower(strings.TrimSpace(p.Title)))), UserID: parent.UserID, ParentID: &parent.ID, Title: p.Title, Goal: p.Goal,
 			ManagerDomain: parent.ManagerDomain, Priority: parent.Priority, MaxRetries: 2,
 			InputPayload: json.RawMessage(`{"proposed_by":"` + parent.ID.String() + `"}`),
 		}
@@ -744,23 +749,26 @@ func (e *TaskEngine) createProposals(ctx context.Context, taskID uuid.UUID, outp
 			actionType, risk = domain.ToolApprovalAction, domain.ApprovalRiskHigh
 		}
 		approval := &domain.Approval{
-			ID: uuid.New(), UserID: parent.UserID, TaskID: child.ID, ActionType: actionType,
+			ID: uuid.NewSHA1(uuid.NameSpaceOID, []byte("proposal-approval:"+child.ID.String())), UserID: parent.UserID, TaskID: child.ID, ActionType: actionType,
 			RiskLevel: risk, Summary: p.Title, ActionPayload: payload,
 		}
 		child.Status = domain.TaskStatusAwaitingApproval
 		if err := e.taskRepo.CreateHeldProposal(ctx, child, approval); err != nil {
-			e.logger.Warn("Could not hold a proposed task for approval", "title", p.Title, "error", err)
-			continue
+			if errors.Is(err, domain.ErrIdempotentConflict) {
+				continue
+			}
+			return err
 		}
 		waiting[strings.ToLower(p.Title)] = true
 		e.notifyApproval(ctx, approval)
 	}
 	if len(rejected) > 0 {
-		_ = e.taskRepo.RecordEvent(ctx, &domain.TaskEvent{
+		return e.taskRepo.RecordEvent(ctx, &domain.TaskEvent{
 			TaskID: parent.ID, EventType: "LOG", Metadata: json.RawMessage("{}"),
 			Message: "Griffin did not ask you about these, because they break the outreach rules:\n- " + strings.Join(rejected, "\n- "),
 		})
 	}
+	return nil
 }
 
 // SetOwnerFacts gives the engine the owner's verified profile, which every outreach message is checked against.

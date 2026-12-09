@@ -63,6 +63,9 @@ export function deriveNow(task: Task, events: TaskEvent[], attempts: TaskAttempt
   if (task.waiting_reason === "provider_unavailable" && ["QUEUED", "RETRYING"].includes(task.status)) {
     stage = "Waiting for an inference provider";
   }
+  if (task.waiting_reason === "provider_quota" && ["QUEUED", "RETRYING"].includes(task.status)) {
+    stage = "Waiting for provider quota to reset";
+  }
   if (payload?.kind === "phone_app_launch") {
     if (task.outcome === "verified") stage = "Android accepted the Spotify launch";
     else if (task.outcome === "externally_unknown") stage = "Launch unconfirmed. Check Spotify on your phone.";

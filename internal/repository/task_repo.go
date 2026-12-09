@@ -479,20 +479,14 @@ func (r *PostgresTaskRepository) CompleteTask(ctx context.Context, taskID uuid.U
 	if err != nil {
 		return err
 	}
-	if publication := domain.CompletedJobPublication(completed, output); publication != nil {
-		var ownsConversation bool
-		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM agent_conversations WHERE id=$1 AND user_id=$2)`,
-			publication.ConversationID, completed.UserID).Scan(&ownsConversation); err != nil {
-			return err
-		}
-		if !ownsConversation {
-			return fmt.Errorf("publish job result: %w", domain.ErrForbidden)
-		}
-		_, err := tx.Exec(ctx, `INSERT INTO agent_turns(id,conversation_id,user_id,role,text)
-		    VALUES($1,$2,$3,'assistant',$4) ON CONFLICT(id) DO NOTHING`,
-			publication.ID, publication.ConversationID, completed.UserID, publication.Text)
-		if err != nil {
-			return fmt.Errorf("publish job result: %w", err)
+	if err := NewPostgresTaskRepository(tx).publishJob(ctx, completed, domain.CompletedJobPublication(completed, output)); err != nil {
+		return err
+	}
+
+	if domain.IsProposingTask(completed) && len(domain.ParseProposals(domain.OutputText(output))) > 0 {
+		if _, err := tx.Exec(ctx, `INSERT INTO scheduled_operations(user_id,op_type,run_key,status,attempts,next_attempt_at)
+		 VALUES($1,'completion_proposals',$2,'failed',0,now()) ON CONFLICT(user_id,op_type,run_key) DO NOTHING`, completed.UserID, completed.ID.String()); err != nil {
+			return fmt.Errorf("queue proposal publication: %w", err)
 		}
 	}
 	if next := domain.NextCadenceTask(completed, now); next != nil {
@@ -504,6 +498,11 @@ func (r *PostgresTaskRepository) CompleteTask(ctx context.Context, taskID uuid.U
 }
 
 func (r *PostgresTaskRepository) FailTask(ctx context.Context, taskID uuid.UUID, workerID string, reason string, retryable bool, backoff time.Duration) error {
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
 	now := time.Now().UTC()
 
 	var query string
@@ -550,14 +549,23 @@ func (r *PostgresTaskRepository) FailTask(ctx context.Context, taskID uuid.UUID,
 		args = []any{reason, now, taskID, workerID, domain.TaskClaimGeneration(ctx, taskID)}
 	}
 
-	cmd, err := r.pool.Exec(ctx, query, args...)
+	cmd, err := tx.Exec(ctx, query, args...)
 	if err != nil {
 		return fmt.Errorf("fail task: %w", err)
 	}
 	if cmd.RowsAffected() == 0 {
 		return domain.ErrLeaseExpired
 	}
-	return nil
+	failed, err := NewPostgresTaskRepository(tx).GetTaskByID(ctx, taskID)
+	if err != nil {
+		return err
+	}
+	if failed.Status == domain.TaskStatusFailed {
+		if err := NewPostgresTaskRepository(tx).publishJob(ctx, failed, domain.FailedJobPublication(failed, reason)); err != nil {
+			return err
+		}
+	}
+	return tx.Commit(ctx)
 }
 
 func (r *PostgresTaskRepository) CancelTask(ctx context.Context, taskID uuid.UUID, reason string) error {
@@ -1582,4 +1590,43 @@ func (r *PostgresTaskRepository) ClaimTaskByID(ctx context.Context, taskID uuid.
 	}
 
 	return task, nil
+}
+
+func (r *PostgresTaskRepository) publishJob(ctx context.Context, task *domain.Task, publication *domain.JobPublication) error {
+	if publication == nil {
+		return nil
+	}
+	var owns bool
+	if err := r.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM agent_conversations WHERE id=$1 AND user_id=$2)`, publication.ConversationID, task.UserID).Scan(&owns); err != nil {
+		return err
+	}
+	if !owns {
+		return fmt.Errorf("publish job result: %w", domain.ErrForbidden)
+	}
+	_, err := r.pool.Exec(ctx, `INSERT INTO agent_turns(id,conversation_id,user_id,role,text) VALUES($1,$2,$3,'assistant',$4) ON CONFLICT(id) DO NOTHING`, publication.ID, publication.ConversationID, task.UserID, publication.Text)
+	if err != nil {
+		return fmt.Errorf("publish job result: %w", err)
+	}
+	return nil
+}
+
+// DueProposalPublications finds only completion work persisted by the new writer.
+func (r *PostgresTaskRepository) DueProposalPublications(ctx context.Context) ([]uuid.UUID, error) {
+	rows, err := r.pool.Query(ctx, `SELECT t.id FROM scheduled_operations o JOIN tasks t ON t.id::text=o.run_key AND t.user_id=o.user_id
+ WHERE o.op_type='completion_proposals' AND t.status='COMPLETED' AND o.attempts<10
+ AND ((o.status='failed' AND o.next_attempt_at<=now()) OR (o.status='running' AND o.lease_expires_at<now()))
+ ORDER BY o.created_at,o.id LIMIT 20`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var ids []uuid.UUID
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
 }

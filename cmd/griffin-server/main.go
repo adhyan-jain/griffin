@@ -642,6 +642,7 @@ func main() {
 			JobDiscovery:         jobDiscovery,
 			TTS:                  ttsService,
 			ProactiveOps: []handlers.ProactiveOp{
+				{Name: "proposal_publication", Timeout: 3 * time.Second, Run: func(c context.Context) error { return engine.ReplayProposalPublications(c, opsRepo) }},
 				{Name: "lease_expiry", Timeout: 2 * time.Second, Run: func(c context.Context) error {
 					_, err := engine.ReapExpiredLeases(c)
 					return err
