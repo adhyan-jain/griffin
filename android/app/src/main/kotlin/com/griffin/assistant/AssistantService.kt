@@ -438,6 +438,7 @@ class AssistantService : Service() {
             Command.MediaNext -> say(actions.mediaNext())
             Command.MediaPrevious -> say(actions.mediaPrevious())
             Command.MediaPlay -> say(actions.mediaPlay())
+            is Command.SpotifyPlay -> say(actions.spotifyPlay(cmd.query))
             Command.MediaPause -> say(actions.mediaPause())
             Command.MediaPlayPause -> say(actions.mediaPlayPause())
             is Command.OpenApp -> say(actions.openApp(cmd.name))

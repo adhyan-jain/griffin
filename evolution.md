@@ -342,3 +342,7 @@ The fix then shipped in Lambda version 81 and the worker. Both backend health ch
 The worker's AGY CLI 1.5.27 could list models, but a synthetic, tool-free prompt failed with `RESOURCE_EXHAUSTED` and a stated individual reset of about 76 hours. The old parser recognized “quota exceeded” but not this response. It would treat the run as a generic failure and could exhaust the task's retry budget. The adapter and worker now classify the actual response, suppress repeat CLI calls during its reset window, and defer the task in PostgreSQL without consuming a retry. Local integration tests verify the task, attempt and event state. A successful hosted inference or coding run remains unproven until quota resets.
 
 The quota-aware path shipped in Lambda version 82 and the worker; both backend health checks and Vercel succeeded. The account's quota remained exhausted at the last observed inference attempt, so rollout health does not certify model availability.
+
+### December 10, 2026 — Named Spotify voice requests
+
+The owner confirmed voice opening Spotify worked but named-song playback failed. Android had a local open-app command and generic media keys, with no named-song command. Added a typed parser route and Spotify play-from-search intent with honest spoken feedback. This path requires an updated Android APK; AWS and Vercel releases cannot update the installed phone app.

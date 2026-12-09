@@ -6,6 +6,13 @@ import org.junit.Test
 class CommandsTest {
     private fun p(s: String) = Commands.parse(s)
 
+    @Test fun `named Spotify playback stays on phone`() {
+        assertEquals(Command.SpotifyPlay("believer"), p("play Believer on Spotify"))
+        assertEquals(Command.SpotifyPlay("believer by imagine dragons"), p("play Believer by Imagine Dragons on Spotify"))
+        assertEquals(Command.MediaPlay, p("play spotify"))
+        assertEquals(Command.MediaPlay, p("play"))
+    }
+
     @Test fun `calls`() {
         assertEquals(Command.Call("mom"), p("call mom"))
         assertEquals(Command.Call("mom"), p("Call my mom."))

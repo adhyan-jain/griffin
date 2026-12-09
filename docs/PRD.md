@@ -731,3 +731,7 @@ Milestones in order; each ends in a demo. "You" marks what only the owner can do
 17. Laptop sandbox: `bubblewrap` or a dedicated OS user (suggested: dedicated user, simpler to reason about on Linux).
 18. When the laptop drops during a send: Griffin never auto-retries (7.15). Confirm.
 9. Capacity for sub-agents: stay at 2 agents on the current instance, or approve a larger instance (a cost decision).
+
+### Android Spotify song request follow-up
+
+Named voice requests such as “play Believer on Spotify” now have a local typed route to Android play-from-search. The response describes a request to Spotify, with playback explicitly unconfirmed. Installation of the updated APK and a real song playback check remain pending.

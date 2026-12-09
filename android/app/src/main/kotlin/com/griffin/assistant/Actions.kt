@@ -229,6 +229,23 @@ class Actions(private val context: Context) {
         return "Skipping to next song."
     }
 
+    fun spotifyPlay(query: String): String {
+        if (query.isBlank()) return "Tell me which song to play on Spotify."
+        val intent = Intent(android.provider.MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH)
+            .setPackage("com.spotify.music")
+            .putExtra(android.app.SearchManager.QUERY, query)
+            .putExtra(android.provider.MediaStore.EXTRA_MEDIA_FOCUS, "vnd.android.cursor.item/audio")
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        return try {
+            context.startActivity(intent)
+            "Asked Spotify to play $query. Playback has not been confirmed."
+        } catch (e: android.content.ActivityNotFoundException) {
+            "Spotify could not accept a song request on this phone. Open Spotify and search for $query."
+        } catch (e: SecurityException) {
+            "Android blocked the Spotify song request. Open Spotify and try again."
+        }
+    }
+
     fun mediaPrevious(): String {
         dispatchMediaKey(android.view.KeyEvent.KEYCODE_MEDIA_PREVIOUS)
         return "Previous song."

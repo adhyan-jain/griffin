@@ -36,6 +36,7 @@ sealed class Command {
     object MediaNext : Command()
     object MediaPrevious : Command()
     object MediaPlay : Command()
+    data class SpotifyPlay(val query: String) : Command()
     object MediaPause : Command()
     object MediaPlayPause : Command()
     object Ringtone : Command()
@@ -76,6 +77,10 @@ object Commands {
     fun parse(heard: String): Command {
         val s = clean(heard)
         if (s.isEmpty()) return Command.None
+
+        Regex("^play (.+) (?:on|in|using) spotify$").matchEntire(s)?.let {
+            return Command.SpotifyPlay(it.groupValues[1].trim())
+        }
 
         // Call handling words, used while a call is ringing.
         when (s) {
