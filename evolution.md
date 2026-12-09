@@ -336,3 +336,7 @@ The owner's deployment instruction opened the production change window. The exac
 Review after deployment found that the server still converted a completed task's `linkedin_rows` output into a shared listing scan. That bypassed the source-specific sync boundary even though other tracker paths had been tightened. The callback was removed; dedicated sync and opportunity scan code still ingests verified records. A read-only SSM check found the deployed worker service active, its binary present, and AGY CLI version 1.5.27. Authentication and an actual hosted coding run are not yet proven.
 
 The fix then shipped in Lambda version 81 and the worker. Both backend health checks and Vercel completed successfully. Authenticated owner flows, a device receipt, and source freshness still require observed acceptance runs.
+
+### December 10, 2026 — Quota is a wait state, not task failure
+
+The worker's AGY CLI 1.5.27 could list models, but a synthetic, tool-free prompt failed with `RESOURCE_EXHAUSTED` and a stated individual reset of about 76 hours. The old parser recognized “quota exceeded” but not this response. It would treat the run as a generic failure and could exhaust the task's retry budget. The adapter and worker now classify the actual response, suppress repeat CLI calls during its reset window, and defer the task in PostgreSQL without consuming a retry. Local integration tests verify the task, attempt and event state. A successful hosted inference or coding run remains unproven until quota resets.

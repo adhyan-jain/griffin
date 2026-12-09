@@ -1438,6 +1438,28 @@ func (r *PostgresTaskRepository) ReleaseLeasedTask(ctx context.Context, taskID u
 	return cmd.RowsAffected() > 0, nil
 }
 
+func (r *PostgresTaskRepository) DeferForProvider(ctx context.Context, taskID uuid.UUID, workerID string, retryAt time.Time) error {
+	cmd, err := r.pool.Exec(ctx, `
+        WITH deferred AS (
+            UPDATE tasks SET status='RETRYING', scheduled_for=$3, waiting_reason='provider_quota',
+                failure_reason='AGY quota exhausted', leased_by=NULL, lease_expires_at=NULL, updated_at=now()
+            WHERE id=$1 AND leased_by=$2 AND lease_expires_at>clock_timestamp() AND status='RUNNING'
+              AND (($4::bigint IS NULL AND active_attempt_id IS NULL) OR claim_generation=$4)
+            RETURNING id,user_id
+        )
+        INSERT INTO task_events(task_id,user_id,event_type,message,metadata)
+        SELECT id,user_id,'PROVIDER_WAIT','AGY quota exhausted; task will resume after reset',
+               jsonb_build_object('retry_at',$3::timestamptz) FROM deferred`,
+		taskID, workerID, retryAt, domain.TaskClaimGeneration(ctx, taskID))
+	if err != nil {
+		return fmt.Errorf("defer for provider: %w", err)
+	}
+	if cmd.RowsAffected() == 0 {
+		return domain.ErrLeaseExpired
+	}
+	return nil
+}
+
 // UsersWithDueReminders implements TaskRepository.
 func (r *PostgresTaskRepository) UsersWithDueReminders(ctx context.Context, now time.Time, limit int) ([]uuid.UUID, error) {
 	if limit <= 0 || limit > 200 {

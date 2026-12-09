@@ -79,6 +79,49 @@ func TestWorkerLogsRecordAttemptFailureAndContinues(t *testing.T) {
 	assert.Contains(t, logs.String(), "attempt store down")
 }
 
+func TestWorkerDefersProviderQuotaWithoutConsumingRetries(t *testing.T) {
+	env := SetupTestEnv(t)
+	defer env.Teardown()
+	ctx := context.Background()
+	userID := CreateTestUser(t, env.DB, "provider_quota@example.com")
+	w := worker.NewWorker(worker.Config{
+		ID: "w-quota", Engine: env.Engine, TaskRepo: env.TaskRepo,
+		Executor: &fakeExecutor{err: domain.ErrProviderUnavailable, result: &worker.ExecutionResult{
+			ProviderName: "antigravity", Status: "FAILED", Error: domain.ErrProviderUnavailable,
+			Retryable: true, RetryAfter: 76 * time.Hour,
+		}},
+		LeaseDuration: 10 * time.Second, HeartbeatInterval: time.Second,
+	})
+	task, err := env.Engine.CreateTask(ctx, &domain.Task{
+		UserID: userID, Title: "Research a topic", Goal: "Research a topic", MaxRetries: 2,
+	}, nil)
+	require.NoError(t, err)
+	processed, err := w.ProcessNext(ctx)
+	require.NoError(t, err)
+	require.True(t, processed)
+	got, err := env.Engine.GetTask(ctx, task.ID)
+	require.NoError(t, err)
+	assert.Equal(t, domain.TaskStatusRetrying, got.Status)
+	assert.Equal(t, 0, got.RetryCount)
+	require.NotNil(t, got.WaitingReason)
+	assert.Equal(t, "provider_quota", *got.WaitingReason)
+	require.NotNil(t, got.ScheduledFor)
+	assert.True(t, got.ScheduledFor.After(time.Now().Add(75*time.Hour)))
+	attempts, err := env.TaskRepo.GetAttempts(ctx, task.ID)
+	require.NoError(t, err)
+	require.Len(t, attempts, 1)
+	assert.Equal(t, "FAILED", attempts[0].Status)
+	events, err := env.TaskRepo.GetEvents(ctx, task.ID)
+	require.NoError(t, err)
+	assert.Contains(t, func() []string {
+		kinds := make([]string, 0, len(events))
+		for _, event := range events {
+			kinds = append(kinds, event.EventType)
+		}
+		return kinds
+	}(), "PROVIDER_WAIT")
+}
+
 func TestNewWorkerWarnsWhenTaskRepoNil(t *testing.T) {
 	logs := &syncBuffer{}
 	worker.NewWorker(worker.Config{ID: "w-nil", Logger: slog.New(slog.NewTextHandler(logs, nil))})

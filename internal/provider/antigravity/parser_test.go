@@ -90,6 +90,8 @@ func TestParseOutput_RateLimitExceeded(t *testing.T) {
 	_, err := ParseOutput([]byte(""), stderr, 1)
 	assert.Error(t, err)
 	assert.ErrorIs(t, err, ErrRateLimitExceeded)
+	_, err = ParseOutput(nil, []byte("error: Individual quota reached. Resets in 76h31m17s. AGY_ERROR: RESOURCE_EXHAUSTED (code 429)"), 3)
+	assert.ErrorIs(t, err, ErrRateLimitExceeded)
 }
 
 func TestParseOutput_CLIErrorStatus(t *testing.T) {

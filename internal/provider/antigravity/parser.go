@@ -60,7 +60,9 @@ var authKeywords = []string{
 var rateLimitKeywords = []string{
 	"rate limit",
 	"quota exceeded",
+	"quota reached",
 	"resource exhausted",
+	"resource_exhausted",
 	"too many requests",
 }
 

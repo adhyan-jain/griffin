@@ -158,6 +158,7 @@ The production worker binary is from **2 Nov**. Everything below runs in the wor
 | Chat and Android | “Open Spotify” creates a two-minute intent tied to one permitted phone. Android reports the package and claim generation. | Real phone acceptance with zero model calls |
 | Morning scheduler | The opt-in shadow stores six source sections against the owner's local day without sending a notification. Unknown external coverage is explicit. | Enrolled sources, seven consecutive correct live occurrences and confirmed delivery |
 | Canonical trackers | Ordinary host and worker result text stays on the task. The implicit `linkedin_rows` completion hook was removed; owner edits and dedicated sync paths write shared lists. | Verification of the selected live sources and their write authorities |
+| Hosted AGY reasoning | The installed CLI lists models, but a synthetic prompt returned individual quota exhaustion with a reset window. Quota-aware deferral preserves task retries and records `provider_quota` as a wait reason. | Successful inference and hosted coding canaries after the account quota resets |
 
 ## 5. Why it still feels slow and limited
 

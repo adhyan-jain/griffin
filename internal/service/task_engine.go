@@ -289,6 +289,21 @@ func (e *TaskEngine) Heartbeat(ctx context.Context, taskID uuid.UUID, workerID s
 	return nil
 }
 
+// DeferForProvider keeps a leased task retryable while its inference provider is out of quota.
+// It preserves the task's retry budget and records the wait in the same database statement.
+func (e *TaskEngine) DeferForProvider(ctx context.Context, taskID uuid.UUID, workerID string, retryAfter time.Duration) error {
+	if retryAfter <= 0 {
+		retryAfter = 15 * time.Minute
+	}
+	deferer, ok := e.taskRepo.(interface {
+		DeferForProvider(context.Context, uuid.UUID, string, time.Time) error
+	})
+	if !ok {
+		return errors.New("task repository cannot defer provider work")
+	}
+	return deferer.DeferForProvider(ctx, taskID, workerID, time.Now().UTC().Add(retryAfter))
+}
+
 // CompleteTask marks a task as COMPLETED and unblocks any eligible downstream dependent tasks.
 func (e *TaskEngine) CompleteTask(ctx context.Context, taskID uuid.UUID, workerID string, output json.RawMessage) error {
 	if workerID != orchestratorWorkerID && domain.IsEmptyOutput(output) {

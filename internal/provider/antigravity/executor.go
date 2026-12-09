@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -66,6 +67,7 @@ type AntigravityExecutor struct {
 
 	// Health and authentication telemetry
 	healthy       atomic.Bool
+	quotaUntil    atomic.Int64
 	healthMu      sync.RWMutex
 	lastHealthErr error
 }
@@ -197,6 +199,9 @@ func (e *AntigravityExecutor) IsHealthy(ctx context.Context) (bool, error) {
 	if lastErr != nil {
 		return false, lastErr
 	}
+	if time.Now().Before(time.Unix(0, e.quotaUntil.Load())) {
+		return false, ErrRateLimitExceeded
+	}
 
 	// Verify the binary exists in PATH or at specified path
 	_, err := exec.LookPath(e.cfg.BinaryPath)
@@ -218,9 +223,28 @@ func (e *AntigravityExecutor) MarkUnhealthy(err error) {
 // ResetHealth clears any recorded health errors.
 func (e *AntigravityExecutor) ResetHealth() {
 	e.healthy.Store(true)
+	e.quotaUntil.Store(0)
 	e.healthMu.Lock()
 	e.lastHealthErr = nil
 	e.healthMu.Unlock()
+}
+
+var quotaResetPattern = regexp.MustCompile(`(?i)resets?\s+in\s+([0-9]+(?:h|m|s)(?:[0-9]+(?:h|m|s))*)`)
+
+func quotaRetryAfter(stderr string) time.Duration {
+	const fallback = 15 * time.Minute
+	match := quotaResetPattern.FindStringSubmatch(stderr)
+	if len(match) < 2 {
+		return fallback
+	}
+	wait, err := time.ParseDuration(match[1])
+	if err != nil || wait <= 0 {
+		return fallback
+	}
+	if wait > 7*24*time.Hour {
+		return 7 * 24 * time.Hour
+	}
+	return wait
 }
 
 func deniedNames(d []DeniedAction) string {
@@ -249,6 +273,10 @@ type inputEnvelope struct {
 
 // Execute claims a concurrency token, provisions an isolated scratchpad, invokes the CLI, and reaps process groups.
 func (e *AntigravityExecutor) Execute(ctx context.Context, task *domain.Task) (*worker.ExecutionResult, error) {
+	if wait := time.Until(time.Unix(0, e.quotaUntil.Load())); wait > 0 {
+		return &worker.ExecutionResult{ProviderName: "antigravity", Status: "FAILED", Error: ErrRateLimitExceeded,
+			Retryable: true, RetryAfter: wait}, ErrRateLimitExceeded
+	}
 	// 1. Wait until the machine has room for another agent (adaptive, not a fixed number).
 	var peakMB atomic.Int64
 	if err := e.limiter.Acquire(ctx); err != nil {
@@ -558,6 +586,8 @@ func (e *AntigravityExecutor) Execute(ctx context.Context, task *domain.Task) (*
 		}
 
 		if errors.Is(parseErr, ErrRateLimitExceeded) {
+			wait := quotaRetryAfter(stderrBuf.String())
+			e.quotaUntil.Store(time.Now().Add(wait).UnixNano())
 			e.logger.Warn("Antigravity rate limit or quota exceeded", "task_id", task.ID, "error", parseErr)
 			return &worker.ExecutionResult{
 				ExecutionID:  execID,
@@ -566,6 +596,7 @@ func (e *AntigravityExecutor) Execute(ctx context.Context, task *domain.Task) (*
 				Duration:     duration,
 				Error:        ErrRateLimitExceeded,
 				Retryable:    true,
+				RetryAfter:   wait,
 			}, ErrRateLimitExceeded
 		}
 

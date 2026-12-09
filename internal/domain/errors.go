@@ -29,4 +29,5 @@ var (
 	ErrApprovalNotPending     = errors.New("approval is not in pending state")
 	ErrTaskAlreadyTerminal    = errors.New("task is already in a terminal state")
 	ErrAuthenticationRequired = errors.New("ai execution provider authentication expired or required")
+	ErrProviderUnavailable    = errors.New("ai execution provider temporarily unavailable")
 )

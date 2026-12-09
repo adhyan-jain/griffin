@@ -151,6 +151,36 @@ exit 1
 	assert.ErrorIs(t, hErr, ErrAuthenticationRequired)
 }
 
+func TestAntigravityExecutor_QuotaCooldown(t *testing.T) {
+	calls := filepath.Join(t.TempDir(), "calls")
+	script := createMockScript(t, fmt.Sprintf(`
+echo call >> %q
+echo "error: Individual quota reached. Resets in 76h31m17s. AGY_ERROR: RESOURCE_EXHAUSTED (code 429)" >&2
+exit 3
+`, calls))
+	exec, err := NewAntigravityExecutor(ExecutorConfig{BinaryPath: script, WorkspaceRoot: t.TempDir(), ExecutionTimeout: 5 * time.Second})
+	require.NoError(t, err)
+	task := &domain.Task{ID: uuid.New(), Goal: "synthetic quota check"}
+	first, err := exec.Execute(context.Background(), task)
+	require.ErrorIs(t, err, ErrRateLimitExceeded)
+	require.Greater(t, first.RetryAfter, 76*time.Hour)
+	before, err := os.ReadFile(calls)
+	require.NoError(t, err)
+	second, err := exec.Execute(context.Background(), task)
+	require.ErrorIs(t, err, ErrRateLimitExceeded)
+	require.Greater(t, second.RetryAfter, 76*time.Hour)
+	after, err := os.ReadFile(calls)
+	require.NoError(t, err)
+	assert.Equal(t, string(before), string(after), "a quota cooldown must not spawn another AGY process")
+	healthy, healthErr := exec.IsHealthy(context.Background())
+	assert.False(t, healthy)
+	assert.ErrorIs(t, healthErr, ErrRateLimitExceeded)
+	exec.quotaUntil.Store(time.Now().Add(-time.Second).UnixNano())
+	healthy, healthErr = exec.IsHealthy(context.Background())
+	assert.True(t, healthy, "provider health should recover after the reset window")
+	assert.NoError(t, healthErr)
+}
+
 func TestAntigravityExecutor_ProcessTimeoutAndKill(t *testing.T) {
 	// Script traps SIGTERM and sleeps until hard killed by SIGKILL
 	script := createMockScript(t, `

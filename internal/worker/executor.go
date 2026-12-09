@@ -30,6 +30,7 @@ type ExecutionResult struct {
 	RequiresApproval *domain.Approval  `json:"requires_approval,omitempty"`
 	Error            error             `json:"error,omitempty"`
 	Retryable        bool              `json:"retryable"`
+	RetryAfter       time.Duration     `json:"retry_after,omitempty"`
 	Duration         time.Duration     `json:"duration"`
 	Usage            *UsageMetadata    `json:"usage,omitempty"`
 	Artifacts        []domain.Artifact `json:"artifacts,omitempty"`

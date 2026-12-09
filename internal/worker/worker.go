@@ -379,6 +379,7 @@ func (w *Worker) ProcessNext(ctx context.Context) (bool, error) {
 
 		errMsg := failErr.Error()
 		isAuthErr := errors.Is(failErr, domain.ErrAuthenticationRequired) || strings.Contains(strings.ToLower(errMsg), "authentication required")
+		isQuotaErr := errors.Is(failErr, domain.ErrProviderUnavailable)
 		if isAuthErr {
 			retryable = false
 			w.logger.Error("CRITICAL: Antigravity authentication required; task paused in BLOCKED_AWAITING_PROVIDER. Operator intervention required (run `agy auth login`)",
@@ -389,6 +390,16 @@ func (w *Worker) ProcessNext(ctx context.Context) (bool, error) {
 			task.FailureReason = &errMsg
 			if err := w.engine.UpdateTask(ctx, task); err != nil {
 				return true, fmt.Errorf("block task: %w", err)
+			}
+		} else if isQuotaErr {
+			wait := 15 * time.Minute
+			if res != nil && res.RetryAfter > 0 {
+				wait = res.RetryAfter
+			}
+			w.logger.Warn("Provider quota exhausted; deferring task without consuming retry budget", "worker_id", w.ID,
+				"task_id", task.ID, "retry_after", wait)
+			if err := w.engine.DeferForProvider(ctx, task.ID, w.ID, wait); err != nil {
+				return true, fmt.Errorf("defer task for provider: %w", err)
 			}
 		} else {
 			w.logger.Warn("Task execution failed", "worker_id", w.ID, "task_id", task.ID, "error", errMsg)
