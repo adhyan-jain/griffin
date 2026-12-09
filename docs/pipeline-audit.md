@@ -112,3 +112,13 @@ Commit `b4d8c39` deployed the dependency-release and recurring-successor changes
 ### Atomic successful background-job publication
 
 Commit `0e63aca` deployed successful background-job chat publication inside the task completion transaction. Lambda version 84 accepted code SHA-256 `N5ZDFxvLbv0XbfvkEw5JnK8pF3Qg/WwP8OzExaFWlY8=` and passed code-hash and API smoke checks. The EC2 worker verified its bundle and reported `WORKER_OK`; Vercel reported success. The full Go suite passed sequentially against initialized isolated PostgreSQL. New integration tests verify a direct repository completion writes one reply, another owner's conversation rejects completion, and an injected reply write failure rolls completion back. The disposable test database was stopped and removed. This release does not yet make interactive JJ turns, failed-job notices or proposal creation durably replayable.
+
+### Terminal notices and proposal replay release
+
+Commit `3ace88f` deployed terminal background-job notices and proposal replay to Lambda version 85, code SHA-256 `GzxP1mTjd+BsEz64kgiaiwaIHm+EsMU5BLDwYbSZTQY=`, and the EC2 worker. Code-hash checks, API smoke tests and the worker checksum/service check passed; Vercel reported success. The full Go suite passed on initialized isolated PostgreSQL. The proposal test injects failure on the second proposal, retries from the persisted operation and confirms replay after owner cancellation creates no duplicates. The quota wait frontend test and TypeScript check also passed. No schema migration was required for this release.
+
+### Inference budget ledger and gateway (not deployed)
+
+Migration 33 and the provider-neutral inference gateway passed the full Go suite against synthetic isolated PostgreSQL. Coverage includes concurrent $15 reservations, exact microdollar arithmetic, unknown usage holds, idempotent settlement, overage blocking, dispatch prevention and real tenant-role isolation. No paid adapter or existing paid caller is connected yet. Production remains at migration 32.
+
+A fresh read-only production dump was streamed into `/home/adhyan/.local/share/griffin-backups/production-20261210-pre33.dump.gpg` (1,418,312 bytes) for a populated rehearsal. The automatic permission review rejected the local restore because it interpreted the owner's earlier “no restore yet” as still applying. The restore command did not execute. An explicit approval question is pending; no alternate restore path will be used. The encrypted backup is preserved, and migration 33 will remain undeployed until the restore gate is resolved.

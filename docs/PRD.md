@@ -747,3 +747,7 @@ Successful background-agent job reports now commit with task completion and use 
 Terminal background-job failure notices now commit with the failure transition; intermediate retries publish nothing. Proposal publication persists an operation at completion and retries through the scheduler, with stable identities preventing duplicate approvals after partial writes or owner decisions. Interactive JJ turns and notification delivery remain outstanding durable effects.
 
 Quota-waiting tasks now show “Waiting for provider quota to reset” in the web task stage instead of implying an active retry. The focused frontend tests and TypeScript check pass.
+
+### Inference gateway foundation (local, not enabled)
+
+Migration 33 and the provider-neutral gateway implement exact integer reservations, concurrent $15 UTC-month cap enforcement, invocation deduplication, actual settlement and unknown-usage holds under owner RLS. Isolated tests cover a real tenant role and dispatch prevention. Pending: populated migration rehearsal, runtime provider adapters, caller migration, model/runtime canaries, alerts, streaming tools and production enablement. Existing paid paths are not yet governed by this ledger.
