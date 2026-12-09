@@ -1360,3 +1360,5 @@ On the owner's December 10 deployment instruction, the live 114-row fingerprint 
 ### ADR-150. Keep task output separate from canonical listing ingestion
 
 Task completion records what the executor returned; its output is not a trusted listing feed. Remove the server callback that interpreted an arbitrary `linkedin_rows` field as a successful `linkedin_feed` scan and wrote those rows to shared listings. Source-specific listing sync and opportunity scan paths continue to own ingestion, with their own fetch and validation evidence. A LinkedIn hand result remains on the task for inspection. This also removes a best-effort post-completion write that could be lost after a crash or accepted after a stale claim. Durable downstream effects remain a separate milestone.
+
+The boundary fix deployed in Lambda version 81 and the EC2 worker from commit `e40e6bd`; [release evidence](docs/pipeline-audit.md#december-10-production-release) records the checks.

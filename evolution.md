@@ -334,3 +334,5 @@ The owner's deployment instruction opened the production change window. The exac
 ### December 10, 2026 — Close an implicit listing write path
 
 Review after deployment found that the server still converted a completed task's `linkedin_rows` output into a shared listing scan. That bypassed the source-specific sync boundary even though other tracker paths had been tightened. The callback was removed; dedicated sync and opportunity scan code still ingests verified records. A read-only SSM check found the deployed worker service active, its binary present, and AGY CLI version 1.5.27. Authentication and an actual hosted coding run are not yet proven.
+
+The fix then shipped in Lambda version 81 and the worker. Both backend health checks and Vercel completed successfully. Authenticated owner flows, a device receipt, and source freshness still require observed acceptance runs.
