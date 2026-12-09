@@ -465,7 +465,7 @@ func TestResearchRunEndToEndUnderRLS(t *testing.T) {
 	require.NoError(t, json.Unmarshal(body, &env))
 	var reg struct{ Token string }
 	require.NoError(t, json.Unmarshal(env.Data, &reg))
-	bearer := map[string]string{"Authorization": "Bearer " + reg.Token}
+	bearer := map[string]string{"Authorization": "Bearer " + reg.Token, domain.HostProtocolHeader: "2"}
 	code, body = doJSON(t, ts, "POST", "/api/v1/host/heartbeat", "", bearer, map[string]any{"capabilities": []string{"agent"}})
 	require.Equal(t, http.StatusOK, code, string(body))
 	for i := 0; i < 20; i++ {

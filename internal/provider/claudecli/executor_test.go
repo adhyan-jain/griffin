@@ -312,7 +312,7 @@ func TestMCPConfigCarriesTheTasksEnv(t *testing.T) {
 			Env     map[string]string
 		}
 	}
-	if err := json.Unmarshal(m.config("task-1"), &c); err != nil {
+	if err := json.Unmarshal(m.config("task-1", 1), &c); err != nil {
 		t.Fatal(err)
 	}
 	g := c.McpServers["griffin"]

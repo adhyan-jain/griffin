@@ -29,11 +29,13 @@ class PhoneRunner(
     fun tick() {
         if (!busy.compareAndSet(false, true)) return
         try {
+            flushLaunchReceipt()
             val task = api.claimPhoneTask() ?: return
             log("phone job started: ${task.id}")
+            if (task.launchPackage != null) { launchApp(task); return }
             task.control?.let { c ->
                 val r = runPhoneControl(c, ActionsPhoneControl(Actions(context)))
-                if (r.ok) api.completeTask(task.id, r.text) else api.failTask(task.id, r.text, retryable = false)
+                if (r.ok) api.completeTask(task, r.text) else api.failTask(task, r.text, retryable = false)
                 return
             }
             try {
@@ -56,19 +58,59 @@ class PhoneRunner(
                 } else {
                     val screen = GriffinAccess.instance
                     if (screen == null) {
-                        api.failTask(task.id, "Accessibility service is off.", retryable = true)
+                        api.failTask(task, "Accessibility service is off.", retryable = true)
                         return
                     }
                     handle(task, screen)
                 }
             } catch (e: Exception) {
-                runCatching { api.failTask(task.id, "The phone job stopped: ${e.message}", retryable = false) }
+                runCatching { api.failTask(task, "The phone job stopped: ${e.message}", retryable = false) }
             }
         } catch (e: Exception) {
             log("phone job claim: ${e.message}")
         } finally {
             busy.set(false)
         }
+    }
+
+    private fun launchApp(task: ApiClient.PhoneTask) {
+        val pkg = task.launchPackage
+        if (pkg != "com.spotify.music") {
+            api.failTask(task, "Unsupported app package.", retryable = false)
+            return
+        }
+        val intent = context.packageManager.getLaunchIntentForPackage(pkg)
+        if (intent == null) {
+            api.failTask(task, "Spotify is unavailable on this phone.", retryable = false)
+            return
+        }
+        api.renewLease(task)
+        try {
+            context.startActivity(intent.setPackage(pkg).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+        } catch (e: RuntimeException) {
+            api.failTask(task, "Android declined the Spotify launch.", retryable = false)
+            return
+        }
+        val receipt = JSONObject().put("id", task.id).put("generation", task.generation).put("package", pkg)
+        if (!prefs.edit().putString("pending_launch_receipt", receipt.toString()).commit()) {
+            log("Could not persist the launch receipt for ${task.id}")
+        }
+        api.completeLaunch(task)
+        prefs.edit().remove("pending_launch_receipt").apply()
+    }
+
+    private fun flushLaunchReceipt() {
+        val receipt = prefs.getString("pending_launch_receipt", null)?.let { JSONObject(it) } ?: return
+        val task = ApiClient.PhoneTask(receipt.getString("id"), "", emptySet(),
+            generation = receipt.getLong("generation"), launchPackage = receipt.getString("package"))
+        try {
+            api.completeLaunch(task)
+        } catch (e: ApiException) {
+            if (e.status !in setOf(404, 410)) throw e
+            log("Launch receipt for ${task.id} requires reconciliation")
+            prefs.edit().putString("unreconciled_launch_${task.id}", receipt.toString()).apply()
+        }
+        prefs.edit().remove("pending_launch_receipt").apply()
     }
 
     private fun handleCall(task: ApiClient.PhoneTask) {
@@ -86,15 +128,15 @@ class PhoneRunner(
             is Contacts.Resolution.Resolved -> res.match
             is Contacts.Resolution.Ambiguous -> {
                 val candidates = res.candidates.take(5).joinToString(", ") { "${it.name} (${it.number.takeLast(4).padStart(it.number.length, '*')})" }
-                api.failTask(task.id, "Ambiguous contact name '$query'. Multiple matches found: $candidates. Please clarify which person you mean.", retryable = false)
+                api.failTask(task, "Ambiguous contact name '$query'. Multiple matches found: $candidates. Please clarify which person you mean.", retryable = false)
                 return
             }
             is Contacts.Resolution.NotFound -> {
-                api.failTask(task.id, "Contact not found for: $query", retryable = false)
+                api.failTask(task, "Contact not found for: $query", retryable = false)
                 return
             }
             is Contacts.Resolution.PermissionDenied -> {
-                api.failTask(task.id, "Contact permission denied. Please grant Contacts permission to Griffin.", retryable = false)
+                api.failTask(task, "Contact permission denied. Please grant Contacts permission to Griffin.", retryable = false)
                 return
             }
         }
@@ -111,7 +153,7 @@ class PhoneRunner(
                 .put("target_number", targetNumber)
                 .put("whatsapp_data_id", match.whatsAppDataId)
             api.requestApproval(
-                task.id,
+                task,
                 approvalKey,
                 "Place WhatsApp call to $targetName ($targetNumber)",
                 payload
@@ -121,10 +163,10 @@ class PhoneRunner(
 
         val res = Actions(context).callWhatsAppWithResult(match)
         when (res) {
-            is Actions.ActionResult.Started -> api.completeTask(task.id, res.message)
-            is Actions.ActionResult.Completed -> api.completeTask(task.id, res.message)
-            is Actions.ActionResult.Failed -> api.failTask(task.id, res.error, retryable = res.retryable)
-            is Actions.ActionResult.Unknown -> api.failTask(task.id, res.reason, retryable = false)
+            is Actions.ActionResult.Started -> api.completeTask(task, res.message)
+            is Actions.ActionResult.Completed -> api.completeTask(task, res.message)
+            is Actions.ActionResult.Failed -> api.failTask(task, res.error, retryable = res.retryable)
+            is Actions.ActionResult.Unknown -> api.failTask(task, res.reason, retryable = false)
         }
     }
 
@@ -137,15 +179,15 @@ class PhoneRunner(
                 is Contacts.Resolution.Resolved -> res.match
                 is Contacts.Resolution.Ambiguous -> {
                     val candidates = res.candidates.take(5).joinToString(", ") { "${it.name} (${it.number.takeLast(4).padStart(it.number.length, '*')})" }
-                    api.failTask(task.id, "Ambiguous contact name '$query'. Multiple matches found: $candidates. Please clarify which person you mean.", retryable = false)
+                    api.failTask(task, "Ambiguous contact name '$query'. Multiple matches found: $candidates. Please clarify which person you mean.", retryable = false)
                     return
                 }
                 is Contacts.Resolution.NotFound -> {
-                    api.failTask(task.id, "Contact not found for: $query", retryable = false)
+                    api.failTask(task, "Contact not found for: $query", retryable = false)
                     return
                 }
                 is Contacts.Resolution.PermissionDenied -> {
-                    api.failTask(task.id, "Contact permission denied. Please grant Contacts permission to Griffin.", retryable = false)
+                    api.failTask(task, "Contact permission denied. Please grant Contacts permission to Griffin.", retryable = false)
                     return
                 }
             }
@@ -161,7 +203,7 @@ class PhoneRunner(
                 .put("target_name", targetName)
                 .put("target_number", targetNumber)
             api.requestApproval(
-                task.id,
+                task,
                 approvalKey,
                 "Place direct cellular phone call to $targetName ($targetNumber)",
                 payload
@@ -171,10 +213,10 @@ class PhoneRunner(
 
         val res = Actions(context).callWithResult(targetNumber)
         when (res) {
-            is Actions.ActionResult.Started -> api.completeTask(task.id, "Placed direct call to $targetName ($targetNumber) for owner.")
-            is Actions.ActionResult.Completed -> api.completeTask(task.id, res.message)
-            is Actions.ActionResult.Failed -> api.failTask(task.id, res.error, retryable = res.retryable)
-            is Actions.ActionResult.Unknown -> api.failTask(task.id, res.reason, retryable = false)
+            is Actions.ActionResult.Started -> api.completeTask(task, "Placed direct call to $targetName ($targetNumber) for owner.")
+            is Actions.ActionResult.Completed -> api.completeTask(task, res.message)
+            is Actions.ActionResult.Failed -> api.failTask(task, res.error, retryable = res.retryable)
+            is Actions.ActionResult.Unknown -> api.failTask(task, res.reason, retryable = false)
         }
     }
 
@@ -187,15 +229,15 @@ class PhoneRunner(
                 is Contacts.Resolution.Resolved -> res.match
                 is Contacts.Resolution.Ambiguous -> {
                     val candidates = res.candidates.take(5).joinToString(", ") { "${it.name} (${it.number.takeLast(4).padStart(it.number.length, '*')})" }
-                    api.failTask(task.id, "Ambiguous contact name '$query'. Multiple matches found: $candidates. Please clarify which person you mean.", retryable = false)
+                    api.failTask(task, "Ambiguous contact name '$query'. Multiple matches found: $candidates. Please clarify which person you mean.", retryable = false)
                     return
                 }
                 is Contacts.Resolution.NotFound -> {
-                    api.failTask(task.id, "Contact not found for: $query", retryable = false)
+                    api.failTask(task, "Contact not found for: $query", retryable = false)
                     return
                 }
                 is Contacts.Resolution.PermissionDenied -> {
-                    api.failTask(task.id, "Contact permission denied. Please grant Contacts permission to Griffin.", retryable = false)
+                    api.failTask(task, "Contact permission denied. Please grant Contacts permission to Griffin.", retryable = false)
                     return
                 }
             }
@@ -212,7 +254,7 @@ class PhoneRunner(
                 .put("target_number", targetNumber)
                 .put("message", task.message)
             api.requestApproval(
-                task.id,
+                task,
                 approvalKey,
                 "Send SMS to $targetName ($targetNumber): \"${task.message}\"",
                 payload
@@ -222,16 +264,16 @@ class PhoneRunner(
 
         val res = Actions(context).sendSmsWithResult(targetNumber, task.message)
         when (res) {
-            is Actions.ActionResult.Started -> api.completeTask(task.id, res.message)
-            is Actions.ActionResult.Completed -> api.completeTask(task.id, res.message)
-            is Actions.ActionResult.Failed -> api.failTask(task.id, res.error, retryable = res.retryable)
-            is Actions.ActionResult.Unknown -> api.failTask(task.id, res.reason, retryable = false)
+            is Actions.ActionResult.Started -> api.completeTask(task, res.message)
+            is Actions.ActionResult.Completed -> api.completeTask(task, res.message)
+            is Actions.ActionResult.Failed -> api.failTask(task, res.error, retryable = res.retryable)
+            is Actions.ActionResult.Unknown -> api.failTask(task, res.reason, retryable = false)
         }
     }
 
     private fun handleAutomatedCall(task: ApiClient.PhoneTask) {
         val manager = cellularCallManager ?: run {
-            api.failTask(task.id, "CellularCallManager is not available on this device.", retryable = false)
+            api.failTask(task, "CellularCallManager is not available on this device.", retryable = false)
             return
         }
 
@@ -246,15 +288,15 @@ class PhoneRunner(
                 }
                 is Contacts.Resolution.Ambiguous -> {
                     val candidates = res.candidates.take(5).joinToString(", ") { "${it.name} (${it.number.takeLast(4).padStart(it.number.length, '*')})" }
-                    api.failTask(task.id, "Ambiguous contact name '$query'. Multiple matches found: $candidates. Please clarify which person you mean.", retryable = false)
+                    api.failTask(task, "Ambiguous contact name '$query'. Multiple matches found: $candidates. Please clarify which person you mean.", retryable = false)
                     return
                 }
                 is Contacts.Resolution.NotFound -> {
-                    api.failTask(task.id, "Contact not found for: $query", retryable = false)
+                    api.failTask(task, "Contact not found for: $query", retryable = false)
                     return
                 }
                 is Contacts.Resolution.PermissionDenied -> {
-                    api.failTask(task.id, "Contact permission denied. Please grant Contacts permission to Griffin.", retryable = false)
+                    api.failTask(task, "Contact permission denied. Please grant Contacts permission to Griffin.", retryable = false)
                     return
                 }
             }
@@ -270,7 +312,7 @@ class PhoneRunner(
                 .put("target_number", targetNumber)
                 .put("message", task.message)
             api.requestApproval(
-                task.id,
+                task,
                 approvalKey,
                 "Call $targetName ($targetNumber) with message: \"${task.message}\"",
                 payload
@@ -298,7 +340,7 @@ class PhoneRunner(
         )
 
         if (!started) {
-            api.failTask(task.id, "Could not place the automated call (busy or missing permissions).", retryable = false)
+            api.failTask(task, "Could not place the automated call (busy or missing permissions).", retryable = false)
             return
         }
 
@@ -306,7 +348,7 @@ class PhoneRunner(
         val deadline = System.currentTimeMillis() + 180_000
         while (!latch.await(15, java.util.concurrent.TimeUnit.SECONDS)) {
             if (System.currentTimeMillis() > deadline) break
-            runCatching { api.renewLease(task.id) }
+            runCatching { api.renewLease(task) }
         }
 
         if (callOutcome in listOf("delivered", "replied", "completed")) {
@@ -315,9 +357,9 @@ class PhoneRunner(
                 if (callReply.isNotBlank()) append(" Reply: \"$callReply\"")
                 if (callFollowup.isNotBlank()) append(" Notes: \"$callFollowup\"")
             }
-            api.completeTask(task.id, responseText)
+            api.completeTask(task, responseText)
         } else {
-            api.failTask(task.id, "Call to ${task.recipientName.ifEmpty { task.number }} ended with outcome: $callOutcome", retryable = false)
+            api.failTask(task, "Call to ${task.recipientName.ifEmpty { task.number }} ended with outcome: $callOutcome", retryable = false)
         }
     }
 
@@ -326,23 +368,23 @@ class PhoneRunner(
             if (PhoneScript.digest(goal, steps) == digest && PhoneScript.approvalType(digest) in task.approved) {
                 val err = PhoneScript.replay(screen, steps)
                 prefs.edit().remove(task.id).apply()
-                if (err == null) api.completeTask(task.id, "Done. I carried out the steps you approved.") else api.failTask(task.id, err, retryable = false)
+                if (err == null) api.completeTask(task, "Done. I carried out the steps you approved.") else api.failTask(task, err, retryable = false)
                 return
             }
         }
         val brain = object : PBrain {
             override fun next(goal: String, screen: PScreen, done: List<PStep>): PDecision {
-                runCatching { api.renewLease(task.id) }
+                runCatching { api.renewLease(task) }
                 return api.deviceNext(goal, screen, done)
             }
         }
         when (val run = PhoneScript.run(task.goal, screen, brain)) {
-            is PRun.Answer -> api.completeTask(task.id, run.result)
-            is PRun.Failed -> api.failTask(task.id, run.reason, retryable = false)
+            is PRun.Answer -> api.completeTask(task, run.result)
+            is PRun.Failed -> api.failTask(task, run.reason, retryable = false)
             is PRun.Staged -> {
                 prefs.edit().putString(task.id, JSONObject().put("goal", task.goal).put("digest", run.digest).put("steps", PhoneScript.toJson(run.steps)).toString()).apply()
                 api.requestApproval(
-                    task.id, PhoneScript.approvalType(run.digest), "Use the phone: ${task.goal.take(150)}. Ready to finish: ${run.preview.lines().last()}",
+                    task, PhoneScript.approvalType(run.digest), "Use the phone: ${task.goal.take(150)}. Ready to finish: ${run.preview.lines().last()}",
                     JSONObject().put("digest", run.digest).put("goal", task.goal).put("preview", run.preview).put("steps", PhoneScript.toJson(run.steps)),
                 )
             }

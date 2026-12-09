@@ -123,8 +123,3 @@ func ClassifyRole(title, description string) (string, string) {
 	}
 	return domain.RoleUnknown, ""
 }
-
-// roleIsEngineering reports whether a class is an engineering role at all.
-func roleIsEngineering(class string) bool {
-	return class != domain.RoleNonTech && class != domain.RoleUnknown
-}

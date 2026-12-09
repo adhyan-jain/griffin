@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -39,11 +40,12 @@ func TestHostAgentToolsRequireTheHostsLease(t *testing.T) {
 	other := host.WorkerID() + "-other"
 	mine, theirs, notRunning, foreignUser := uuid.New(), uuid.New(), uuid.New(), uuid.New()
 	w := host.WorkerID()
+	future := time.Now().Add(time.Minute)
 	tasks := fakeTaskGetter{
-		mine:        {ID: mine, UserID: host.UserID, Status: domain.TaskStatusRunning, LeasedBy: &w},
+		mine:        {ID: mine, UserID: host.UserID, Status: domain.TaskStatusRunning, LeasedBy: &w, LeaseExpiresAt: &future},
 		theirs:      {ID: theirs, UserID: host.UserID, Status: domain.TaskStatusRunning, LeasedBy: &other},
-		notRunning:  {ID: notRunning, UserID: host.UserID, Status: domain.TaskStatusCompleted, LeasedBy: &w},
-		foreignUser: {ID: foreignUser, UserID: uuid.New(), Status: domain.TaskStatusRunning, LeasedBy: &w},
+		notRunning:  {ID: notRunning, UserID: host.UserID, Status: domain.TaskStatusCompleted, LeasedBy: &w, LeaseExpiresAt: &future},
+		foreignUser: {ID: foreignUser, UserID: uuid.New(), Status: domain.TaskStatusRunning, LeasedBy: &w, LeaseExpiresAt: &future},
 	}
 	runner := &fakeToolRunner{}
 	h := HostAgentHandler{Tools: runner, Tasks: tasks}
@@ -80,10 +82,11 @@ func TestHostAgentToolsRequireTheHostsLease(t *testing.T) {
 
 func TestWorkerAgentToolsRequireActiveLease(t *testing.T) {
 	workerID := "worker-ec2-1"
+	expires := time.Now().Add(time.Minute)
 	userID := uuid.New()
 	running, notRunning, unleased := uuid.New(), uuid.New(), uuid.New()
 	tasks := fakeTaskGetter{
-		running:    {ID: running, UserID: userID, Status: domain.TaskStatusRunning, LeasedBy: &workerID},
+		running:    {ID: running, UserID: userID, Status: domain.TaskStatusRunning, LeasedBy: &workerID, LeaseExpiresAt: &expires},
 		notRunning: {ID: notRunning, UserID: userID, Status: domain.TaskStatusCompleted, LeasedBy: &workerID},
 		unleased:   {ID: unleased, UserID: userID, Status: domain.TaskStatusRunning, LeasedBy: nil},
 	}
@@ -95,6 +98,7 @@ func TestWorkerAgentToolsRequireActiveLease(t *testing.T) {
 
 	do := func(method, path, body string, headerTaskID ...string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		req = req.WithContext(context.WithValue(req.Context(), middleware.WorkerIDKey, workerID))
 		if len(headerTaskID) > 0 && headerTaskID[0] != "" {
 			req.Header.Set("X-Task-ID", headerTaskID[0])
 		}

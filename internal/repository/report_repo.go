@@ -185,7 +185,7 @@ func (r *ReportRepository) BriefSourcePhase(ctx context.Context, userID uuid.UUI
 	if phase == domain.BriefPhaseEvening {
 		dayStart := now.Add(-16 * time.Hour)
 		var err error
-		if src.CompletedToday, err = lines(`SELECT title FROM tasks WHERE user_id = $1 AND status = 'COMPLETED' AND COALESCE(completed_at, updated_at) >= $2 AND COALESCE(input_payload->>'kind','') <> 'chat' ORDER BY completed_at DESC LIMIT 15`, []any{userID, dayStart},
+		if src.CompletedToday, err = lines(`SELECT title FROM tasks WHERE user_id = $1 AND archived_at IS NULL AND status = 'COMPLETED' AND COALESCE(completed_at, updated_at) >= $2 AND COALESCE(input_payload->>'kind','') <> 'chat' ORDER BY completed_at DESC LIMIT 15`, []any{userID, dayStart},
 			func(rs pgx.Rows) (string, error) { var s string; return s, rs.Scan(&s) }); err != nil {
 			return src, fmt.Errorf("debrief completed tasks: %w", err)
 		}
@@ -201,7 +201,7 @@ func (r *ReportRepository) BriefSourcePhase(ctx context.Context, userID uuid.UUI
 			func(rs pgx.Rows) (string, error) { var s string; return s, rs.Scan(&s) }); err != nil {
 			return src, fmt.Errorf("debrief follow-ups: %w", err)
 		}
-		if src.FailedTasks, err = lines(`SELECT title FROM tasks WHERE user_id = $1 AND status = 'FAILED' AND COALESCE(completed_at, updated_at) >= $2 AND COALESCE(input_payload->>'kind','') <> 'chat' ORDER BY completed_at DESC LIMIT 10`, []any{userID, dayStart},
+		if src.FailedTasks, err = lines(`SELECT title FROM tasks WHERE user_id = $1 AND archived_at IS NULL AND status = 'FAILED' AND COALESCE(completed_at, updated_at) >= $2 AND COALESCE(input_payload->>'kind','') <> 'chat' ORDER BY completed_at DESC LIMIT 10`, []any{userID, dayStart},
 			func(rs pgx.Rows) (string, error) { var s string; return s, rs.Scan(&s) }); err != nil {
 			return src, fmt.Errorf("debrief failed tasks: %w", err)
 		}
@@ -220,7 +220,7 @@ func (r *ReportRepository) BriefSourcePhase(ctx context.Context, userID uuid.UUI
 		func(rs pgx.Rows) (string, error) { var s string; return s, rs.Scan(&s) }); err != nil {
 		return src, fmt.Errorf("brief follow-ups: %w", err)
 	}
-	if src.FailedTasks, err = lines(`SELECT title FROM tasks WHERE user_id = $1 AND status = 'FAILED' AND COALESCE(completed_at, updated_at) >= $2 AND COALESCE(input_payload->>'kind','') <> 'chat' ORDER BY completed_at DESC LIMIT 10`, []any{userID, now.Add(-24 * time.Hour)},
+	if src.FailedTasks, err = lines(`SELECT title FROM tasks WHERE user_id = $1 AND archived_at IS NULL AND status = 'FAILED' AND COALESCE(completed_at, updated_at) >= $2 AND COALESCE(input_payload->>'kind','') <> 'chat' ORDER BY completed_at DESC LIMIT 10`, []any{userID, now.Add(-24 * time.Hour)},
 		func(rs pgx.Rows) (string, error) { var s string; return s, rs.Scan(&s) }); err != nil {
 		return src, fmt.Errorf("brief failed tasks: %w", err)
 	}

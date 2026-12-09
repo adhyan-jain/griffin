@@ -136,7 +136,7 @@ func TestCompleteJJTurn_GroundingAndActions(t *testing.T) {
 	// 1. Grounded statement: "I found Target Task."
 	// 2. Ungrounded action statement: "I have deleted your account."
 	rawOut := json.RawMessage(`{"response":"I found Target Task. I have deleted your account."}`)
-	completedOut, err := e.agent.CompleteJJTurn(ctx, task, rawOut)
+	completedOut, publish, err := e.agent.PrepareJJTurn(ctx, task, rawOut)
 	if err != nil {
 		t.Fatalf("CompleteJJTurn failed: %v", err)
 	}
@@ -160,6 +160,13 @@ func TestCompleteJJTurn_GroundingAndActions(t *testing.T) {
 		t.Fatalf("note should indicate dropped text: %s", parsed.Response)
 	}
 
+	before, err := e.store.RecentTurns(ctx, e.user, convID, 5)
+	if err != nil || len(before) != 1 {
+		t.Fatalf("preparation wrote a conversation turn: %d %v", len(before), err)
+	}
+	if err := publish(ctx); err != nil {
+		t.Fatal(err)
+	}
 	// Verify assistant turn was appended to conversation store
 	recent, err := e.store.RecentTurns(ctx, e.user, convID, 5)
 	if err != nil || len(recent) < 2 {

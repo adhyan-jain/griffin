@@ -61,61 +61,24 @@ func trackerWorker(store *memStore) *Worker {
 	return &Worker{playbooks: store, logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
 }
 
-func answer(text string) *ExecutionResult {
-	out, _ := json.Marshal(map[string]string{"response": text})
-	return &ExecutionResult{TextOutput: text, Output: out}
-}
-
-func TestATaskStartsFromTheSharedListAndCanRemoveRows(t *testing.T) {
+func TestTaskReadsExplicitOwnerTracker(t *testing.T) {
 	store, user := newMemStore(), uuid.New()
 	w := trackerWorker(store)
-	first := &domain.Task{ID: uuid.New(), UserID: user, Title: "INTERNSHIP TRACKER", Goal: "list companies"}
-	w.saveTracker(context.Background(), first, answer("Here you go\n\n"+list3))
-	if len(store.arts) != 1 {
-		t.Fatalf("the first table must start the list: %d artifacts", len(store.arts))
+	ctx := context.Background()
+	if err := w.trackers().WriteList(ctx, user, "internships", list3); err != nil {
+		t.Fatal(err)
 	}
-
-	// A new task with different wording sees the whole list...
 	op := &domain.Task{ID: uuid.New(), UserID: user, Title: "Clean up", Goal: "Remove every Tier C row from the internship list"}
-	seen := w.withTrackerList(context.Background(), op)
-	if !strings.Contains(seen.Goal, "Gamma") || !strings.Contains(seen.Goal, domain.TrackerSection) {
-		t.Fatalf("the task must be shown the shared list: %q", seen.Goal)
+	seen := w.withTrackerList(ctx, op)
+	if !strings.Contains(seen.Goal, "Gamma") || seen.Goal == op.Goal {
+		t.Fatal("task did not receive the shared list as context")
 	}
-	if op.Goal == seen.Goal {
-		t.Fatal("the task itself must not be changed")
+	if err := w.trackers().WriteList(ctx, user, "internships", list1); err != nil {
+		t.Fatal(err)
 	}
-
-	// ...and what it hands back replaces the list, so the removal sticks.
-	w.saveTracker(context.Background(), op, answer("Removed 2 rows.\n\n## Tracker\n\n"+list1))
-	var cur, backup string
-	for id, a := range store.arts {
-		var m struct {
-			Kind string `json:"kind"`
-		}
-		_ = json.Unmarshal(a.Metadata, &m)
-		if m.Kind == storage.ListKind {
-			cur = store.texts[id]
-		} else {
-			backup = store.texts[id]
-		}
-	}
-	if strings.Contains(cur, "Gamma") || !strings.Contains(cur, "Acme") {
-		t.Fatalf("the removal did not stick: %q", cur)
-	}
-	if !strings.Contains(backup, "Gamma") {
-		t.Fatalf("the list before the change must be kept as a backup: %q", backup)
-	}
-}
-
-func TestATaskThatDoesNotChangeTheListLeavesItAlone(t *testing.T) {
-	store, user := newMemStore(), uuid.New()
-	w := trackerWorker(store)
-	w.saveTracker(context.Background(), &domain.Task{ID: uuid.New(), UserID: user, Title: "INTERNSHIP TRACKER", Goal: "x"}, answer(list3))
-	w.saveTracker(context.Background(), &domain.Task{ID: uuid.New(), UserID: user, Title: "Summarise internships", Goal: "x"}, answer("Three listings, two are Tier C."))
-	for _, text := range store.texts {
-		if !strings.Contains(text, "Gamma") {
-			t.Fatalf("an answer with no Tracker section must not touch the list: %q", text)
-		}
+	seen = w.withTrackerList(ctx, op)
+	if strings.Contains(seen.Goal, "Gamma") || !strings.Contains(seen.Goal, "Acme") {
+		t.Fatal("owner edit missing from task context")
 	}
 }
 
@@ -127,7 +90,7 @@ func TestOtherTasksAndApplyTasksNeverTouchTheList(t *testing.T) {
 		t.Fatal("a task about nothing tracked must be left as it is")
 	}
 	apply := &domain.Task{ID: uuid.New(), UserID: user, Title: "APPLY - Acme - SDE Intern", Goal: "Apply for the internship", InputPayload: []byte(`{"apply_for":{"company":"Acme"}}`)}
-	w.saveTracker(context.Background(), apply, answer("## Tracker\n\n"+list1))
+	w.withTrackerList(context.Background(), apply)
 	if len(store.arts) != 0 {
 		t.Fatal("an application task works on one posting, not on the list")
 	}
@@ -142,8 +105,8 @@ func (r seedRepo) ListTasks(context.Context, repository.TaskFilter) ([]*domain.T
 	return r.tasks, nil
 }
 
-// The first task to touch a tracker finds the user's existing data, not an empty list, and is told the date.
-func TestTheListIsSeededFromEarlierResultsOnFirstUse(t *testing.T) {
+// Old task answers cannot silently become the canonical tracker.
+func TestListIsNeverSeededFromEarlierResults(t *testing.T) {
 	store, user := newMemStore(), uuid.New()
 	out, _ := json.Marshal(map[string]string{"response": "Here:\n\n" + list3})
 	old := &domain.Task{ID: uuid.New(), UserID: user, Title: "INTERNSHIP TRACKER (daily 08:00)", Goal: "x", OutputPayload: out, CreatedAt: time.Now().Add(-time.Hour)}
@@ -152,15 +115,11 @@ func TestTheListIsSeededFromEarlierResultsOnFirstUse(t *testing.T) {
 
 	op := &domain.Task{ID: uuid.New(), UserID: user, Title: "remove the passed internships, i havent applied on any of them btw", Goal: "remove the passed internships, i havent applied on any of them btw"}
 	seen := w.withTrackerList(context.Background(), op)
-	if !strings.Contains(seen.Goal, "Gamma") || !strings.Contains(seen.Goal, "Today is") {
-		t.Fatalf("the task must see the seeded list and today's date: %q", seen.Goal)
+	if strings.Contains(seen.Goal, "Gamma") || !strings.Contains(seen.Goal, "Today is") {
+		t.Fatalf("historical output leaked into context or local date missing: %q", seen.Goal)
 	}
-	if len(store.arts) != 1 {
-		t.Fatalf("exactly one list must be created, got %d", len(store.arts))
-	}
-	w.withTrackerList(context.Background(), op)
-	if len(store.arts) != 1 {
-		t.Fatal("seeding twice must not create a second list")
+	if len(store.arts) != 0 {
+		t.Fatal("reading a tracker created a list")
 	}
 }
 

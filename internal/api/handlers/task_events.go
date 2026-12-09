@@ -147,7 +147,7 @@ func (h *TaskEventsHandler) IngestHostEvents(w http.ResponseWriter, r *http.Requ
 
 	task, err := h.Tasks.GetTaskByID(r.Context(), taskID)
 	if err != nil || task == nil || task.UserID != host.UserID || task.Status != domain.TaskStatusRunning ||
-		task.LeasedBy == nil || *task.LeasedBy != host.WorkerID() {
+		task.LeasedBy == nil || *task.LeasedBy != host.WorkerID() || task.LeaseExpiresAt == nil || !task.LeaseExpiresAt.After(time.Now()) || !matchesHostGeneration(r, task) {
 		httputil.ErrorJSON(w, domain.ErrForbidden)
 		return
 	}
@@ -180,7 +180,7 @@ func (h *TaskEventsHandler) IngestWorkerEvents(w http.ResponseWriter, r *http.Re
 	}
 
 	task, err := h.Tasks.GetTaskByID(r.Context(), taskID)
-	if err != nil || task == nil || task.Status != domain.TaskStatusRunning || task.LeasedBy == nil {
+	if err != nil || !ownsWorkerLease(r, task) {
 		httputil.ErrorJSON(w, domain.ErrForbidden)
 		return
 	}

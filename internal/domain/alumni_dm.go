@@ -125,8 +125,12 @@ func RoleFocus(role string) string {
 	}
 }
 
+// AlumniBatchSize is how many alumni one batch proposes. The owner chose to message every alum, so the batch is large
+// and runs again until the list has no one left to contact.
+const AlumniBatchSize = 50
+
 // AlumniDMProposals picks the next people to message from the Alumni list, in code: up to limit people whose
-// Status is "not contacted" and who have a LinkedIn link, ACM people first, then other clubs, then the rest. Each
+// Status is "not contacted" and who have a LinkedIn link, alumni in AI/ML roles first, then the rest; within each group ACM people, then other clubs, then the rest. Each
 // proposal carries the person and the owner's message, so the rules (CheckOutreach) run on exactly what will be
 // sent, and the send goal is written by code.
 func AlumniDMProposals(list string, limit int) []Proposal {
@@ -180,6 +184,9 @@ func AlumniDMProposalsExcluding(list string, limit int, skip func(link string) b
 		} else if club != "" && !strings.EqualFold(club, "none") && club != "-" {
 			rank = 1
 		}
+		if RoleFocus(get("Role")) != "AI/ML" {
+			rank += 3 // alumni in AI/ML roles go first; within each group ACM, then other clubs, then the rest
+		}
 		rows = append(rows, row{c: OutreachContact{Name: get("Name"), Title: get("Role"), Company: get("Company"), Club: club, Link: link}, role: get("Role"), rank: rank, acm: acm})
 	}
 	sortStable(len(rows), func(i, j int) bool { return rows[i].rank < rows[j].rank }, func(i, j int) { rows[i], rows[j] = rows[j], rows[i] })
@@ -193,7 +200,7 @@ func AlumniDMProposalsExcluding(list string, limit int, skip func(link string) b
 		}
 		focus := RoleFocus(r.role)
 		c := r.c
-		c.Message = AlumniMessageFor(strings.Fields(c.Name)[0], c.Company, r.acm)
+		c.Message = AlumniMessageWith(strings.Fields(c.Name)[0], c.Company, r.acm, AlumniOpts{ResumeURL: ResumeLinkFor(focus, c.Company)})
 		why := strings.TrimSpace(strings.Join([]string{c.Club, c.Title + " at " + c.Company}, ", "))
 		out = append(out, Proposal{Title: AlumniDMPrefix + c.Name + " - " + c.Company, Why: strings.TrimLeft(why, ", "), Act: true, Contact: &c, Resume: ResumeFiles[focus]})
 	}

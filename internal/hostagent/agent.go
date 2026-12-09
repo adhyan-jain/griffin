@@ -255,6 +255,7 @@ func (a *Agent) presenceLoop(ctx context.Context) error {
 
 func (a *Agent) runTask(ctx context.Context, c *Claimed) {
 	task := c.Task
+	ctx = domain.WithTaskClaim(ctx, task.ID, task.ClaimGeneration)
 	id := task.ID.String()
 	a.logger.Info("host claimed task", "task_id", id, "title", task.Title)
 

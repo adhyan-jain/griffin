@@ -49,21 +49,6 @@ func IsProcureYardArchetype(sector, industry, description string) bool {
 	return procureYardPattern.MatchString(combined) || devInfraPattern.MatchString(combined) || fintechPattern.MatchString(combined)
 }
 
-// ClassifyCompanySector determines the high-level sector for a startup.
-func ClassifyCompanySector(sector, industry, description string) string {
-	combined := strings.Join([]string{sector, industry, description}, " ")
-	switch {
-	case procureYardPattern.MatchString(combined):
-		return SectorProcurementSupplyChain
-	case devInfraPattern.MatchString(combined):
-		return SectorDevInfra
-	case fintechPattern.MatchString(combined):
-		return SectorFinTech
-	default:
-		return SectorEnterprise
-	}
-}
-
 // Pay thresholds. Annual INR: 25 LPA and up is HIGH, 15 to under 25 LPA is MEDIUM. A monthly INR figure is never
 // read as annual: it is compared with the same bands expressed per month (HIGH from Rs 2,00,000 a month, MEDIUM from
 // Rs 1,25,000), so a Rs 40k/month stipend is LOW, not HIGH. Annual USD: $120k and up is HIGH, $80k and up MEDIUM

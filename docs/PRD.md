@@ -57,6 +57,8 @@ The only maintained docs are this PRD, `decisions.md` (why each decision was mad
 
 ## 4. What is already built
 
+The [December 9 production audit](pipeline-audit.md) covers the deployed task and routine behavior. The local Postgres briefing regression verifies that archived task activity is omitted from the morning and evening summaries.
+
 Status as of 2026-11-06 14:20 UTC, after the last ship.
 
 ### 4.1 Live in production
@@ -147,6 +149,15 @@ The production worker binary is from **2 Nov**. Everything below runs in the wor
 - **JARVIS-Quality Neural Voice & Interruption:** Provider-based neural TTS with auditioned masculine personas (`en-GB-RyanNeural`, `en-US-GuyNeural`, `en-US-ChristopherNeural`), sub-10ms SHA-256 audio caching, Bluetooth earbud and speaker routing, and immediate priority audio interruption for critical alerts.
 
 ---
+
+### 4.10 Local outcome pilots after populated staging rehearsal
+
+| Entry point | Checkout behavior | Release evidence still due |
+|---|---|---|
+| Registered host and in-process cloud worker | PostgreSQL couples upgraded claims to their attempts. Task status events, receipt checks and lease checks run during finalization. An encrypted production backup was restored locally; migrations 28–32 and the 114-row guarded repair passed there. | Owner review of the fresh affected-row report, production change approval, mixed-version deployment and fault-injected recovery of every downstream effect |
+| Chat and Android | “Open Spotify” creates a two-minute intent tied to one permitted phone. Android reports the package and claim generation. | Real phone acceptance with zero model calls |
+| Morning scheduler | The opt-in shadow stores six source sections against the owner's local day without sending a notification. Unknown external coverage is explicit. | Enrolled sources, seven consecutive correct live occurrences and confirmed delivery |
+| Canonical trackers | Ordinary host and worker result text stays on the task. Owner edits and dedicated sync paths write shared lists. | Verification of the selected live sources and their write authorities |
 
 ## 5. Why it still feels slow and limited
 

@@ -89,7 +89,10 @@ func (w *TrackerLists) typeFor(ctx context.Context, task *domain.Task) string {
 			return ""
 		}
 	}
-	root, err := w.Tasks.GetTaskByID(ctx, id)
+	if w.Tasks == nil {
+		return ""
+	}
+	root, err := w.Tasks.GetTaskByIDAndUser(ctx, id, task.UserID)
 	if err != nil || root == nil {
 		return ""
 	}
@@ -151,9 +154,6 @@ func (w *TrackerLists) Prepare(ctx context.Context, task *domain.Task) *domain.T
 		return task
 	}
 	list := w.list(ctx, task.UserID, storage.ListKind, t)
-	if list == nil {
-		list = w.seed(ctx, task, t)
-	}
 	current := ""
 	if list != nil {
 		if text, err := w.Store.ReadText(ctx, task.UserID, list.ID, trackerReadLimit); err == nil {
@@ -166,115 +166,6 @@ func (w *TrackerLists) Prepare(ctx context.Context, task *domain.Task) *domain.T
 		return w.withProfile(ctx, &cp, domain.InitiativeProfilePrompt)
 	}
 	return &cp
-}
-
-// Save writes the list a task handed back into its tracker's shared list. The list that was there is kept
-// as one rolling backup first, so a task that gets it wrong never costs the data. With no list yet, the first
-// table a tracker task produced starts it. An answer with no "## Tracker" section leaves the list alone.
-func (w *TrackerLists) Save(ctx context.Context, task *domain.Task, answer string) {
-	if w == nil || w.Store == nil || strings.TrimSpace(answer) == "" {
-		return
-	}
-	t := w.typeFor(ctx, task)
-	if t == "" {
-		return
-	}
-	list := w.list(ctx, task.UserID, storage.ListKind, t)
-	table, found := domain.ExtractTrackerTable(answer)
-	if !found {
-		if list != nil {
-			return // the task did not change the list
-		}
-		if table, found = domain.FirstTable(answer); !found {
-			return
-		}
-	}
-	if !domain.PlaybookLooksSafe(table) {
-		w.Logger.Warn("Tracker list not saved: it looked like it contained a credential", "task_id", task.ID)
-		return
-	}
-	if t == "alumni" {
-		// The routine hands back only the new people; Griffin merges them into the list without duplicates.
-		prev := ""
-		if list != nil {
-			prev, _ = w.Store.ReadText(ctx, task.UserID, list.ID, trackerReadLimit)
-		}
-		table, _ = domain.MergeAlumni(prev, table)
-	}
-	title := domain.TrackerTypes[t] + " tracker"
-	taskID := task.ID
-	if list == nil {
-		if _, err := w.Store.SaveArtifact(ctx, storage.SaveArtifactInput{
-			UserID: task.UserID, TaskID: &taskID, Title: title, Filename: t + "-tracker.md",
-			ArtifactType: "MARKDOWN", ContentType: "text/markdown; charset=utf-8",
-			Body: bytes.NewReader([]byte(table + "\n")), Metadata: domain.TrackerListMetadata(storage.ListKind, t),
-		}); err != nil {
-			w.Logger.Warn("Could not start the tracker list", "task_id", task.ID, "error", err)
-		}
-		return
-	}
-	w.backup(ctx, task, t, list)
-	if _, err := w.Store.UpdateText(ctx, list.ID, task.UserID, "# "+title+"\n\n"+table, false, trackerReadLimit); err != nil {
-		w.Logger.Warn("Could not update the tracker list", "task_id", task.ID, "error", err)
-	}
-}
-
-func (w *TrackerLists) backup(ctx context.Context, task *domain.Task, t string, list *domain.Artifact) {
-	old, err := w.Store.ReadText(ctx, task.UserID, list.ID, trackerReadLimit)
-	if err != nil || strings.TrimSpace(old) == "" {
-		return
-	}
-	if bak := w.list(ctx, task.UserID, domain.TrackerBackupKind, t); bak != nil {
-		_, _ = w.Store.UpdateText(ctx, bak.ID, task.UserID, old, false, trackerReadLimit)
-		return
-	}
-	_, _ = w.Store.SaveArtifact(ctx, storage.SaveArtifactInput{
-		UserID: task.UserID, Title: domain.TrackerTypes[t] + " tracker (previous)", Filename: t + "-tracker-previous.md",
-		ArtifactType: "MARKDOWN", ContentType: "text/markdown; charset=utf-8",
-		Body: bytes.NewReader([]byte(old)), Metadata: domain.TrackerListMetadata(domain.TrackerBackupKind, t),
-	})
-}
-
-// seedTracker starts a tracker's shared list from what the user already has: the table in the newest
-// finished task of that type. Without it the first task to touch a list would find nothing to work on.
-func (w *TrackerLists) seed(ctx context.Context, task *domain.Task, t string) *domain.Artifact {
-	if w.Tasks == nil {
-		return nil
-	}
-	done := domain.TaskStatus("COMPLETED")
-	uid := task.UserID
-	tasks, err := w.Tasks.ListTasks(ctx, repository.TaskFilter{UserID: &uid, Status: &done, Limit: 200})
-	if err != nil {
-		return nil
-	}
-	var best *domain.Task
-	var table string
-	for _, c := range tasks {
-		if c.ID == task.ID || domain.TrackerTypeOf(c.Title, c.Goal, c.InputPayload) != t {
-			continue
-		}
-		tb, ok := domain.FirstTable(domain.OutputText(c.OutputPayload))
-		if !ok || !domain.PlaybookLooksSafe(tb) {
-			continue
-		}
-		if best == nil || c.CreatedAt.After(best.CreatedAt) {
-			best, table = c, tb
-		}
-	}
-	if best == nil {
-		return nil
-	}
-	title := domain.TrackerTypes[t] + " tracker"
-	list, err := w.Store.SaveArtifact(ctx, storage.SaveArtifactInput{
-		UserID: task.UserID, Title: title, Filename: t + "-tracker.md",
-		ArtifactType: "MARKDOWN", ContentType: "text/markdown; charset=utf-8",
-		Body: bytes.NewReader([]byte("# " + title + "\n\n" + table + "\n")), Metadata: domain.TrackerListMetadata(storage.ListKind, t),
-	})
-	if err != nil {
-		w.Logger.Warn("Could not start the tracker list from earlier results", "task_id", task.ID, "error", err)
-		return nil
-	}
-	return list
 }
 
 // withProfile shows an application task the owner's verified profile, so a draft is grounded in real facts and

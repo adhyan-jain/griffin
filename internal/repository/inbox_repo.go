@@ -20,60 +20,6 @@ func NewInboxRepository(pool database.Querier) *InboxRepository {
 	return &InboxRepository{pool: pool}
 }
 
-// UpsertOAuthCredential stores or updates access/refresh credentials for a provider.
-func (r *InboxRepository) UpsertOAuthCredential(ctx context.Context, cred *domain.OAuthCredential) error {
-	query := `
-		INSERT INTO oauth_credentials (user_id, provider, email, access_token, refresh_token, token_type, expires_at, scope, created_at, updated_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NOW(), NOW())
-		ON CONFLICT (user_id, provider, email)
-		DO UPDATE SET
-			access_token = EXCLUDED.access_token,
-			refresh_token = CASE WHEN EXCLUDED.refresh_token <> '' THEN EXCLUDED.refresh_token ELSE oauth_credentials.refresh_token END,
-			token_type = EXCLUDED.token_type,
-			expires_at = EXCLUDED.expires_at,
-			scope = EXCLUDED.scope,
-			updated_at = NOW()
-		RETURNING id, created_at, updated_at`
-	return r.pool.QueryRow(ctx, query,
-		cred.UserID,
-		cred.Provider,
-		cred.Email,
-		cred.AccessToken,
-		cred.RefreshToken,
-		cred.TokenType,
-		cred.ExpiresAt,
-		cred.Scope,
-	).Scan(&cred.ID, &cred.CreatedAt, &cred.UpdatedAt)
-}
-
-// GetOAuthCredential retrieves the credentials for a user and provider.
-func (r *InboxRepository) GetOAuthCredential(ctx context.Context, userID uuid.UUID, provider string) (*domain.OAuthCredential, error) {
-	query := `
-		SELECT id, user_id, provider, email, access_token, refresh_token, token_type, expires_at, scope, created_at, updated_at
-		FROM oauth_credentials
-		WHERE user_id = $1 AND provider = $2
-		ORDER BY updated_at DESC
-		LIMIT 1`
-	cred := &domain.OAuthCredential{}
-	err := r.pool.QueryRow(ctx, query, userID, provider).Scan(
-		&cred.ID,
-		&cred.UserID,
-		&cred.Provider,
-		&cred.Email,
-		&cred.AccessToken,
-		&cred.RefreshToken,
-		&cred.TokenType,
-		&cred.ExpiresAt,
-		&cred.Scope,
-		&cred.CreatedAt,
-		&cred.UpdatedAt,
-	)
-	if err != nil {
-		return nil, fmt.Errorf("get oauth credential: %w", err)
-	}
-	return cred, nil
-}
-
 // StoreEmailMessage persists a synchronized message into email_threads.
 func (r *InboxRepository) StoreEmailMessage(ctx context.Context, userID uuid.UUID, msg *domain.EmailMessage) error {
 	query := `

@@ -1,7 +1,6 @@
 package domain
 
 import (
-	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -83,31 +82,4 @@ type EntityObservation struct {
 	EvidenceID *uuid.UUID `json:"evidence_id,omitempty"`
 	ObservedAt time.Time  `json:"observed_at"`
 	CreatedAt  time.Time  `json:"created_at"`
-}
-
-// NormalizeEntityKey creates a normalized canonical lookup key for an entity.
-func NormalizeEntityKey(kind EntityKind, raw string) string {
-	s := strings.ToLower(strings.TrimSpace(raw))
-	switch kind {
-	case EntityCompany:
-		// Strip protocols and www if a URL was passed
-		s = strings.TrimPrefix(s, "https://")
-		s = strings.TrimPrefix(s, "http://")
-		s = strings.TrimPrefix(s, "www.")
-		s = strings.TrimRight(s, "/")
-		if idx := strings.Index(s, "/"); idx != -1 {
-			s = s[:idx]
-		}
-		return s
-	default:
-		return strings.Map(func(r rune) rune {
-			if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '-' || r == '.' || r == '_' {
-				return r
-			}
-			if r == ' ' {
-				return '-'
-			}
-			return -1
-		}, s)
-	}
 }

@@ -47,41 +47,26 @@ func (s *memTrackerStore) UpdateText(_ context.Context, id, _ uuid.UUID, text st
 	return nil, nil
 }
 
-// The people search hand answers with a "## Tracker" table of the people it read. The server must create the Alumni
-// list from the first answer and, from then on, add only the people not already there.
-func TestThePeopleSearchAnswerCreatesAndGrowsTheAlumniListWithoutDuplicates(t *testing.T) {
+// Even a typed people-search task can only read the owner-selected tracker.
+func TestPreparingAlumniSearchLeavesTheOwnerListIntact(t *testing.T) {
 	store := &memTrackerStore{}
-	w := &TrackerLists{Store: store, Logger: slog.Default()}
-	task := &domain.Task{ID: uuid.New(), UserID: uuid.New(), Title: "ALUMNI OUTREACH TRACKER", Goal: "g",
-		InputPayload: []byte(`{"linkedin_people":{"max":40}}`)}
-	day := time.Date(2026, 11, 22, 9, 0, 0, 0, time.UTC)
-	riya := domain.PersonHit{Name: "Riya Sen", Headline: "SDE-2 @ Razorpay | VIT '22 | ACM", URL: "https://www.linkedin.com/in/riya-sen-1a2b3c/"}
-	dev := domain.PersonHit{Name: "Dev Rao", Headline: "Software Engineer at Google | VIT Vellore", URL: "https://www.linkedin.com/in/dev-rao/"}
-	answer := func(hits ...domain.PersonHit) string {
-		table, _ := domain.AlumniRows(hits, day, 40)
-		return "Searched LinkedIn people.\n\n" + domain.TrackerSection + "\n\n" + table
+	lists := &TrackerLists{Store: store, Logger: slog.Default()}
+	user := uuid.New()
+	ctx := context.Background()
+	task := &domain.Task{ID: uuid.New(), UserID: user, Title: "ALUMNI OUTREACH TRACKER", InputPayload: []byte(`{"linkedin_people":{"max":40}}`)}
+	lists.Prepare(ctx, task)
+	if len(store.arts) != 0 {
+		t.Fatal("reading a tracker created a canonical record")
 	}
-
-	w.Save(context.Background(), task, answer(riya))
-	lists, _ := store.ListByKind(context.Background(), task.UserID, storage.ListKind)
-	if len(lists) != 1 || !strings.Contains(store.texts[lists[0].ID], "Riya Sen") {
-		t.Fatalf("the first answer starts the Alumni list: %+v", store.texts)
+	table := `| Name | Company |
+|---|---|
+| Test Person | Test Company |`
+	if err := lists.WriteList(ctx, user, "alumni", table); err != nil {
+		t.Fatal(err)
 	}
-
-	w.Save(context.Background(), task, answer(riya, dev))
-	text := store.texts[lists[0].ID]
-	if strings.Count(text, "Riya Sen") != 1 || strings.Count(text, "Dev Rao") != 1 {
-		t.Fatalf("the second run adds only Dev:\n%s", text)
-	}
-
-	// The message batch then finds both people to propose.
-	if ps := domain.AlumniDMProposals(text, 8); len(ps) != 2 || !strings.Contains(ps[0].Title, "Riya Sen") {
-		t.Fatalf("proposals: %+v", ps)
-	}
-
-	// A run that finds nobody new leaves the list as it is.
-	w.Save(context.Background(), task, "Searched LinkedIn people. Nobody new to add today.")
-	if store.texts[lists[0].ID] != text {
-		t.Fatal("an answer with no table must not touch the list")
+	lists.Prepare(ctx, task)
+	got, ok, err := lists.ReadList(ctx, user, "alumni")
+	if err != nil || !ok || got != table {
+		t.Fatalf("owner list changed: %q %v", got, err)
 	}
 }

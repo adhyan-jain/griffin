@@ -70,6 +70,11 @@ func TestWorkerLogsRecordAttemptFailureAndContinues(t *testing.T) {
 	got, err := env.Engine.GetTask(ctx, task.ID)
 	require.NoError(t, err)
 	assert.Equal(t, domain.TaskStatusCompleted, got.Status)
+	attempts, err := env.TaskRepo.GetAttempts(ctx, task.ID)
+	require.NoError(t, err)
+	require.Len(t, attempts, 1)
+	assert.Equal(t, "COMPLETED", attempts[0].Status)
+	assert.NotNil(t, attempts[0].CompletedAt)
 	assert.Contains(t, logs.String(), "RecordAttempt failed")
 	assert.Contains(t, logs.String(), "attempt store down")
 }

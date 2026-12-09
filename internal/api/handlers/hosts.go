@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -250,7 +251,7 @@ func (h *HostHandler) Claim(w http.ResponseWriter, r *http.Request) {
 		_, _ = h.engine.ReapExpiredLeases(r.Context())
 	}
 	h.autoArchive(r.Context(), host.UserID)
-	res, err := h.svc.Claim(r.Context(), host)
+	res, err := h.svc.Claim(r.Context(), host, r.Header.Get(domain.HostProtocolHeader) != "2")
 	if err != nil {
 		httputil.ErrorJSON(w, err)
 		return
@@ -259,6 +260,7 @@ func (h *HostHandler) Claim(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
+	r = r.WithContext(domain.WithTaskClaim(r.Context(), res.Task.ID, res.Task.ClaimGeneration))
 	// Tell the host what the owner has already approved for this task. If this lookup fails the list is
 	// left empty, which makes the host ask again rather than act: failing closed.
 	if approved, aerr := h.engine.ApprovedActionTypes(r.Context(), res.Task); aerr == nil {
@@ -322,7 +324,7 @@ func (h *HostHandler) RequestApproval(w http.ResponseWriter, r *http.Request) {
 	default:
 		req.RiskLevel = domain.ApprovalRiskHigh
 	}
-	task, err := h.svc.LeasedTask(r.Context(), host, id)
+	r, task, err := h.bindHostClaim(r, host, id)
 	if err != nil {
 		httputil.ErrorJSON(w, err)
 		return
@@ -347,10 +349,37 @@ func taskIDParam(r *http.Request) (uuid.UUID, error) {
 	return id, nil
 }
 
+// bindHostClaim validates the echoed claim before hooks and carries it into the
+// repository so the final UPDATE checks it again under the row lock.
+func (h *HostHandler) bindHostClaim(r *http.Request, host *domain.Host, id uuid.UUID) (*http.Request, *domain.Task, error) {
+	task, err := h.svc.LeasedTask(r.Context(), host, id)
+	if err != nil {
+		return r, nil, err
+	}
+	if !matchesHostGeneration(r, task) {
+		return r, nil, domain.ErrLeaseExpired
+	}
+	return r.WithContext(domain.WithTaskClaim(r.Context(), id, task.ClaimGeneration)), task, nil
+}
+
+func matchesHostGeneration(r *http.Request, task *domain.Task) bool {
+	raw := r.Header.Get(domain.ClaimGenerationHeader)
+	if raw == "" {
+		return task.ClaimGeneration == 0 || (task.ClaimGeneration == 1 && task.LegacyHostReadOnly())
+	}
+	generation, err := strconv.ParseInt(raw, 10, 64)
+	return err == nil && generation >= 0 && generation == task.ClaimGeneration
+}
+
 // TaskHeartbeat renews the lease on a task this host is running.
 func (h *HostHandler) TaskHeartbeat(w http.ResponseWriter, r *http.Request) {
 	host := middleware.GetHost(r.Context())
 	id, err := taskIDParam(r)
+	if err != nil {
+		httputil.ErrorJSON(w, err)
+		return
+	}
+	r, _, err = h.bindHostClaim(r, host, id)
 	if err != nil {
 		httputil.ErrorJSON(w, err)
 		return
@@ -380,9 +409,32 @@ func (h *HostHandler) CompleteTask(w http.ResponseWriter, r *http.Request) {
 	if req.Output == nil {
 		req.Output = json.RawMessage("{}")
 	}
+	r, task, err := h.bindHostClaim(r, host, id)
+	if err != nil {
+		// The device can lose the successful HTTP reply after the result commits.
+		// Acknowledge the same intent without executing completion hooks a second time.
+		if errors.Is(err, domain.ErrNotFound) {
+			prior, readErr := h.engine.GetTask(r.Context(), id)
+			if readErr == nil && prior != nil && prior.UserID == host.UserID && prior.Status == domain.TaskStatusCompleted &&
+				prior.Outcome != nil && *prior.Outcome == "verified" && matchesHostGeneration(r, prior) {
+				intent := domain.PhoneLaunchOf(prior)
+				if intent != nil && intent.VerifiedOutput(prior, host.WorkerID(), req.Output) != nil && intent.VerifiedOutput(prior, host.WorkerID(), prior.OutputPayload) != nil {
+					httputil.JSON(w, http.StatusOK, map[string]string{"message": "Launch receipt already recorded"})
+					return
+				}
+			}
+		}
+		httputil.ErrorJSON(w, err)
+		return
+	}
 	ah := h.svc.BeginFinish(r.Context(), host, id)
 	// A finished application draft waits on the owner's Approvals page instead of completing.
-	if task, gerr := h.engine.GetTask(r.Context(), id); gerr == nil && h.engine.HoldApplicationDraft(r.Context(), task, req.Output) {
+	held, err := h.engine.HoldApplicationDraft(r.Context(), task, req.Output)
+	if err != nil {
+		httputil.ErrorJSON(w, err)
+		return
+	}
+	if held {
 		h.svc.EndFinish(r.Context(), host, ah, "AWAITING_APPROVAL", "")
 		httputil.JSON(w, http.StatusOK, map[string]string{"message": "Draft is waiting for the owner's approval"})
 		return
@@ -392,11 +444,6 @@ func (h *HostHandler) CompleteTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.svc.EndFinish(r.Context(), host, ah, "COMPLETED", "")
-	if h.trackers != nil {
-		if task, gerr := h.engine.GetTask(r.Context(), id); gerr == nil {
-			h.trackers.Save(r.Context(), task, domain.OutputText(req.Output))
-		}
-	}
 	httputil.JSON(w, http.StatusOK, map[string]string{"message": "Task completed successfully"})
 }
 
@@ -404,6 +451,11 @@ func (h *HostHandler) CompleteTask(w http.ResponseWriter, r *http.Request) {
 func (h *HostHandler) FailTask(w http.ResponseWriter, r *http.Request) {
 	host := middleware.GetHost(r.Context())
 	id, err := taskIDParam(r)
+	if err != nil {
+		httputil.ErrorJSON(w, err)
+		return
+	}
+	r, _, err = h.bindHostClaim(r, host, id)
 	if err != nil {
 		httputil.ErrorJSON(w, err)
 		return

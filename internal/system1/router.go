@@ -26,11 +26,6 @@ func NewRouter() (*Router, error) {
 	return &Router{model: m}, nil
 }
 
-// NewRouterWithModel creates a Router with a specific model.
-func NewRouterWithModel(m *Model) *Router {
-	return &Router{model: m}
-}
-
 // Route classifies a user message into a domain.
 func (r *Router) Route(message string) Route {
 	if r == nil || r.model == nil {

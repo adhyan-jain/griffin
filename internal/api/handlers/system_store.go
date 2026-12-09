@@ -54,7 +54,7 @@ func (s *PostgresSystemStatusStore) RecentAttempts(ctx context.Context, limit in
 	rows, err := s.q.Query(ctx, `
 		SELECT status, left(COALESCE(error_message, ''), 500), COALESCE(completed_at, started_at)
 		FROM task_attempts
-		WHERE status <> 'RUNNING'
+		WHERE status IN ('COMPLETED','FAILED','TIMED_OUT') AND NULLIF(actual_provider,'') IS NOT NULL
 		ORDER BY COALESCE(completed_at, started_at) DESC
 		LIMIT $1`, limit)
 	if err != nil {

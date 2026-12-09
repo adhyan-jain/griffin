@@ -39,7 +39,7 @@ func TestLeaseNextCodeTask_SkipsRequiresHostLeasedAndFutureAndReleasesUntouched(
 	needs := mk("needs a browser", `{"requires":["browser"]}`, nil)
 	later := mk("not yet", `{}`, &future)
 	hostTask := mk("host has it", `{}`, nil)
-	_, err := env.TaskRepo.ClaimNextTaskForHost(ctx, user, "host:laptop", []string{"agent"}, time.Minute)
+	_, err := env.TaskRepo.ClaimNextTaskForHost(ctx, user, "host:laptop", []string{"agent"}, time.Minute, false)
 	require.NoError(t, err) // claims the oldest code task: hostTask
 	due := mk("due", `{}`, &past)
 

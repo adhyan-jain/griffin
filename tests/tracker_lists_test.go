@@ -7,12 +7,12 @@ import (
 	"testing"
 
 	"github.com/griffin/core/internal/repository"
+	"github.com/griffin/core/internal/service"
 	"github.com/griffin/core/internal/storage"
 )
 
-// A task run on one of the owner's devices starts from the shared tracker list, and the list it hands back
-// replaces it, so "remove the passed ones" really removes them.
-func TestDeviceTasksReadAndUpdateTheSharedTrackerList(t *testing.T) {
+// A host may suggest an edit in its result. The explicit owner edit path changes the shared record.
+func TestDeviceTaskCannotRewriteTheSharedTrackerList(t *testing.T) {
 	e := setupHostEnv(t)
 	_, laptop := e.register(t, "laptop", "laptop", "agent")
 	e.beat(t, laptop, "agent")
@@ -46,8 +46,13 @@ func TestDeviceTasksReadAndUpdateTheSharedTrackerList(t *testing.T) {
 	}
 
 	run("INTERNSHIP TRACKER (daily 08:00)", "Here is the list:\n\n"+three)
-	if !strings.Contains(listText(), "Old Co") {
-		t.Fatal("the first table must start the shared list")
+	ctx := context.Background()
+	lists := service.TrackerLists{Store: e.StorageService}
+	if _, ok, err := lists.ReadList(ctx, e.userID, "internships"); err != nil || ok {
+		t.Fatal("one-off completion created a tracker", err)
+	}
+	if err := lists.WriteList(ctx, e.userID, "internships", three); err != nil {
+		t.Fatal(err)
 	}
 
 	goal := run("remove the passed internships, i havent applied on any of them", "Removed Old Co.\n\n## Tracker\n\n"+one)
@@ -57,9 +62,16 @@ func TestDeviceTasksReadAndUpdateTheSharedTrackerList(t *testing.T) {
 		}
 	}
 	got := listText()
-	if strings.Contains(got, "Old Co") || !strings.Contains(got, "Beta") {
-		t.Fatalf("the removal must stick: %q", got)
+	if got != three {
+		t.Fatalf("one-off output changed the owner list: %q", got)
 	}
+	if err := lists.WriteList(ctx, e.userID, "internships", one); err != nil {
+		t.Fatal(err)
+	}
+	if got := listText(); strings.TrimSpace(got) != one {
+		t.Fatalf("owner edit was not saved: %q", got)
+	}
+
 }
 
 // "Ready all the A tier internships" is split into one apply task per listing instead of being handed to a device
@@ -73,13 +85,9 @@ func TestABatchApplyRequestIsSplitIntoOneTaskPerListing(t *testing.T) {
 		"| Tier A | Acme | SDE Intern | 2099-12-30 | not_applied |\n" +
 		"| Tier A | Beta | ML Intern | 2099-12-30 | approved_submission_unconfirmed |\n" +
 		"| Tier B | Gamma | Ops Intern | 2099-12-30 | not_applied |"
-	seed := e.newTask(t, "INTERNSHIP TRACKER (daily 08:00)")
-	if code, _ := e.do(t, "POST", "/api/v1/host/claim", laptop, nil); code != http.StatusOK {
-		t.Fatalf("claim seed: %d", code)
-	}
-	if code, out := e.do(t, "POST", "/api/v1/host/tasks/"+seed.ID.String()+"/complete", laptop,
-		map[string]any{"output": map[string]any{"response": table}}); code != http.StatusOK {
-		t.Fatalf("complete seed: %d %v", code, out)
+	lists := service.TrackerLists{Store: e.StorageService}
+	if err := lists.WriteList(context.Background(), e.userID, "internships", table); err != nil {
+		t.Fatal(err)
 	}
 
 	batch := e.newTask(t, "ready all the internships in list of A tier")

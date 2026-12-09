@@ -150,3 +150,13 @@ func TestRouter_NonAuthClaudeFailureIsNotHidden(t *testing.T) {
 		t.Fatalf("a real failure must surface, not silently rerun: %+v %v", res, err)
 	}
 }
+
+func TestRouterHealthIncludesConfiguredSecondary(t *testing.T) {
+	r := New(&fakeExec{name: "antigravity"}, &fakeExec{name: "claude", healthy: true}, nil)
+	if ok, err := r.IsHealthy(context.Background()); err != nil || !ok {
+		t.Fatalf("healthy Claude route missed: %v", err)
+	}
+	if r.ToolsEnabled() {
+		t.Fatal("text provider cannot verify AGY tool execution")
+	}
+}

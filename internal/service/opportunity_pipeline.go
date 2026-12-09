@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"log/slog"
 	"regexp"
 	"strings"
 	"time"
@@ -30,7 +29,6 @@ type OpportunityInput struct {
 type OpportunityPipeline struct {
 	Tasks    repository.TaskRepository
 	Profiles ProfileSource // verified owner profile; nil means no pitch claims are generated
-	Logger   *slog.Logger
 	Now      func() time.Time
 }
 
@@ -39,13 +37,6 @@ func (p *OpportunityPipeline) now() time.Time {
 		return p.Now()
 	}
 	return time.Now()
-}
-
-func (p *OpportunityPipeline) log() *slog.Logger {
-	if p.Logger != nil {
-		return p.Logger
-	}
-	return slog.Default()
 }
 
 // ScoreOpportunity checks if a listing is Tier A based on role and description keywords.

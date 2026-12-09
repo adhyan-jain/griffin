@@ -20,13 +20,10 @@ import (
 	"github.com/griffin/core/internal/storage"
 )
 
-// buildChatAgent makes JJ's tool-using chat agent, or returns nil (the old chat path stays) when no Gemini key is set.
+// buildChatAgent registers execution tools even when inline inference is unavailable.
 // External agent actions run from the engine's approval hook, so they execute only what the owner approved.
 func buildChatAgent(cfg *config.Config, repoDB database.Querier, engine *service.TaskEngine, approvalRepo repository.ApprovalRepository,
 	schedules repository.ScheduleRepository, reminders *service.Reminders, profiles *repository.OwnerProfileRepository, store *storage.StorageService, listings *repository.OpportunityRepository, extras chatExtras, permMemory *policy.Memory) handlers.ChatAgent {
-	if strings.TrimSpace(cfg.GeminiAPIKey) == "" {
-		return nil
-	}
 	pg := agent.NewPGStore(repoDB)
 	deps := agent.Deps{
 		Tasks: engine, Routines: schedules, Reminders: reminders,
@@ -85,10 +82,8 @@ func buildChatAgent(cfg *config.Config, repoDB database.Querier, engine *service
 	if store != nil {
 		owner.Library = (&service.TrackerLists{Store: store}).ProfileText
 	}
-	model := &gemini.Client{APIKey: cfg.GeminiAPIKey, Model: cfg.GeminiAgentModel, MaxOutputTokens: 1500, Fallback: gemini.DefaultFallbackModel}
-	summariser := &gemini.Client{APIKey: cfg.GeminiAPIKey, Model: gemini.DefaultModel, MaxOutputTokens: 400}
-	return &agent.Agent{
-		Model: agent.GeminiModel{Client: model}, Store: pg, Registry: tools, Approvals: engine,
+	a := &agent.Agent{
+		Store: pg, Registry: tools, Approvals: engine,
 		PermissionMemory: permMemory,
 		MemoryDocs:       extras.MemoryDocs,
 		Profile: func(ctx context.Context, user uuid.UUID) string {
@@ -98,15 +93,22 @@ func buildChatAgent(cfg *config.Config, repoDB database.Querier, engine *service
 			}
 			return p.ContextBlock()
 		},
-		Summarize: func(ctx context.Context, previous string, turns []agent.Turn) (string, error) {
-			var b strings.Builder
-			for _, t := range turns {
-				b.WriteString(t.Role + ": " + t.Text + "\n")
-			}
-			return summariser.Chat(ctx, "Update the running summary of a conversation between the owner and JJ. Keep names, decisions, open questions and ids the owner cares about; drop small talk. Reply with the new summary only, under 150 words.",
-				[]gemini.Turn{{Role: "user", Text: "Previous summary:\n" + previous + "\n\nNew messages:\n" + b.String()}})
-		},
 	}
+	if strings.TrimSpace(cfg.GeminiAPIKey) == "" {
+		return a
+	}
+	model := &gemini.Client{APIKey: cfg.GeminiAPIKey, Model: cfg.GeminiAgentModel, MaxOutputTokens: 1500, Fallback: gemini.DefaultFallbackModel}
+	summariser := &gemini.Client{APIKey: cfg.GeminiAPIKey, Model: gemini.DefaultModel, MaxOutputTokens: 400}
+	a.Model = agent.GeminiModel{Client: model}
+	a.Summarize = func(ctx context.Context, previous string, turns []agent.Turn) (string, error) {
+		var b strings.Builder
+		for _, t := range turns {
+			b.WriteString(t.Role + ": " + t.Text + "\n")
+		}
+		return summariser.Chat(ctx, "Update the running summary of a conversation between the owner and JJ. Keep names, decisions, open questions and ids the owner cares about; drop small talk. Reply with the new summary only, under 150 words.",
+			[]gemini.Turn{{Role: "user", Text: "Previous summary:\n" + previous + "\n\nNew messages:\n" + b.String()}})
+	}
+	return a
 }
 
 // chatApprovals joins the approval list (a repository) and the decision (the engine) for the agent's tools.
@@ -123,12 +125,16 @@ func (v chatApprovals) RespondApproval(ctx context.Context, id, user uuid.UUID, 
 	return v.engine.RespondApproval(ctx, id, user, ok, reason)
 }
 
-// agentJobsOp is the "agent_jobs" tick operation: it works on due AGENT JOB tasks inside the Lambda. It does nothing
-// when the chat agent is not configured.
-func agentJobsOp(chat handlers.ChatAgent, queue agent.JobQueue, engine agent.JobEngine, budget time.Duration) func(context.Context) error {
+type scheduledJobQueue interface {
+	agent.JobQueue
+	MarkAgentJobsWaitingForProvider(context.Context) error
+}
+
+// agentJobsOp leaves due jobs queued with a visible reason while inference is unavailable.
+func agentJobsOp(chat handlers.ChatAgent, queue scheduledJobQueue, engine agent.JobEngine, budget time.Duration) func(context.Context) error {
 	ag, ok := chat.(*agent.Agent)
-	if !ok || ag == nil {
-		return func(context.Context) error { return nil }
+	if !ok || ag == nil || ag.Model == nil {
+		return queue.MarkAgentJobsWaitingForProvider
 	}
 	return (&agent.JobRunner{Queue: queue, Engine: engine, Agent: ag, Budget: budget}).Run
 }

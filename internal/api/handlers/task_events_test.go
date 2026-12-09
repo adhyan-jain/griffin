@@ -177,12 +177,14 @@ func TestTaskEventsHandler_IngestHostAndWorkerEvents(t *testing.T) {
 	taskID := uuid.New()
 	hostID := uuid.New()
 	hostWorkerID := "host:" + hostID.String()
+	expires := time.Now().Add(time.Minute)
 
 	repo.tasks[taskID] = &domain.Task{
-		ID:       taskID,
-		UserID:   userID,
-		Status:   domain.TaskStatusRunning,
-		LeasedBy: &hostWorkerID,
+		ID:             taskID,
+		UserID:         userID,
+		Status:         domain.TaskStatusRunning,
+		LeasedBy:       &hostWorkerID,
+		LeaseExpiresAt: &expires,
 	}
 
 	host := &domain.Host{

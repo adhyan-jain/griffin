@@ -38,6 +38,7 @@ type DependencyOutput struct {
 
 // TaskRepository defines the persistence contract for Griffin tasks.
 type TaskRepository interface {
+	CreateHeldProposal(ctx context.Context, task *domain.Task, approval *domain.Approval) error
 	CreateTask(ctx context.Context, task *domain.Task) (*domain.Task, error)
 	GetTaskByID(ctx context.Context, id uuid.UUID) (*domain.Task, error)
 	GetTaskByIDAndUser(ctx context.Context, id uuid.UUID, userID uuid.UUID) (*domain.Task, error)
@@ -80,7 +81,7 @@ type TaskRepository interface {
 	// ClaimNextTaskForHost leases the next QUEUED task of userID that the host can do: every capability
 	// the task declares in input_payload.requires must be in caps, and a task that declares none needs
 	// the agent capability. Tasks of other users are never returned.
-	ClaimNextTaskForHost(ctx context.Context, userID uuid.UUID, workerID string, caps []string, leaseDuration time.Duration) (*domain.Task, error)
+	ClaimNextTaskForHost(ctx context.Context, userID uuid.UUID, workerID string, caps []string, leaseDuration time.Duration, legacyReadOnly bool) (*domain.Task, error)
 	// ListTasksNeedingHosts returns the user's waiting (QUEUED or RETRYING) tasks that declare requirements.
 	ListTasksNeedingHosts(ctx context.Context, userID uuid.UUID, limit int) ([]*domain.Task, error)
 	// ClaimTaskByID claims and leases a specific task by its ID if it is QUEUED or RETRYING.
@@ -116,22 +117,22 @@ func (r *PostgresTaskRepository) CreateTask(ctx context.Context, t *domain.Task)
 			id, user_id, workspace_id, parent_id, root_id, assigned_agent_id,
 			manager_domain, title, goal, input_payload, output_payload,
 			status, priority, idempotency_key, leased_by, lease_expires_at, retry_count, max_retries,
-			scheduled_for, created_at, updated_at
+			scheduled_for, created_at, updated_at, deadline_at,waiting_reason
 		) VALUES (
-			$1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21
+			$1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23
 		) RETURNING 
 			id, user_id, workspace_id, parent_id, root_id, assigned_agent_id,
 			manager_domain, title, goal, input_payload, output_payload,
 			status, priority, idempotency_key, leased_by, lease_expires_at,
 			retry_count, max_retries, failure_reason, scheduled_for, started_at, completed_at,
-			created_at, updated_at
+			created_at, updated_at, claim_generation, active_attempt_id, deadline_at, outcome, waiting_reason
 	`
 
 	row := r.pool.QueryRow(ctx, query,
 		t.ID, t.UserID, t.WorkspaceID, t.ParentID, t.RootID, t.AssignedAgentID,
 		t.ManagerDomain, t.Title, t.Goal, t.InputPayload, t.OutputPayload,
 		t.Status, t.Priority, t.IdempotencyKey, t.LeasedBy, t.LeaseExpiresAt, t.RetryCount, t.MaxRetries,
-		t.ScheduledFor, t.CreatedAt, t.UpdatedAt,
+		t.ScheduledFor, t.CreatedAt, t.UpdatedAt, t.DeadlineAt, t.WaitingReason,
 	)
 
 	created, err := scanTask(row)
@@ -146,6 +147,29 @@ func (r *PostgresTaskRepository) CreateTask(ctx context.Context, t *domain.Task)
 	return created, nil
 }
 
+// CreateHeldProposal makes a proposal, its prerequisite and the approval visible together.
+func (r *PostgresTaskRepository) CreateHeldProposal(ctx context.Context, task *domain.Task, approval *domain.Approval) error {
+	if task.ParentID == nil || task.Status != domain.TaskStatusAwaitingApproval || approval.TaskID != task.ID || approval.UserID != task.UserID {
+		return domain.ErrValidation
+	}
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	tasks := NewPostgresTaskRepository(tx)
+	if _, err = tasks.CreateTask(ctx, task); err != nil {
+		return err
+	}
+	if err = tasks.AddDependency(ctx, task.ID, *task.ParentID); err != nil {
+		return err
+	}
+	if err = NewPostgresApprovalRepository(tx).CreateApproval(ctx, approval); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
 func (r *PostgresTaskRepository) GetTaskByID(ctx context.Context, id uuid.UUID) (*domain.Task, error) {
 	query := `
 		SELECT 
@@ -153,7 +177,7 @@ func (r *PostgresTaskRepository) GetTaskByID(ctx context.Context, id uuid.UUID) 
 			manager_domain, title, goal, input_payload, output_payload,
 			status, priority, idempotency_key, leased_by, lease_expires_at,
 			retry_count, max_retries, failure_reason, scheduled_for, started_at, completed_at,
-			created_at, updated_at
+			created_at, updated_at, claim_generation, active_attempt_id, deadline_at, outcome, waiting_reason
 		FROM tasks
 		WHERE id = $1
 	`
@@ -175,9 +199,9 @@ func (r *PostgresTaskRepository) GetTaskByIdempotencyKey(ctx context.Context, us
 			manager_domain, title, goal, input_payload, output_payload,
 			status, priority, idempotency_key, leased_by, lease_expires_at,
 			retry_count, max_retries, failure_reason, scheduled_for, started_at, completed_at,
-			created_at, updated_at
+			created_at, updated_at, claim_generation, active_attempt_id, deadline_at, outcome, waiting_reason
 		FROM tasks
-		WHERE user_id = $1 AND idempotency_key = $2 AND status NOT IN ('CANCELLED', 'FAILED')
+		WHERE user_id = $1 AND idempotency_key = $2 AND (status NOT IN ('CANCELLED','FAILED') OR input_payload->>'kind'='phone_app_launch') ORDER BY created_at DESC LIMIT 1
 	`
 	t, err := scanTask(r.pool.QueryRow(ctx, query, userID, key))
 	if err != nil {
@@ -196,7 +220,7 @@ func (r *PostgresTaskRepository) GetTaskByIDAndUser(ctx context.Context, id uuid
 			manager_domain, title, goal, input_payload, output_payload,
 			status, priority, idempotency_key, leased_by, lease_expires_at,
 			retry_count, max_retries, failure_reason, scheduled_for, started_at, completed_at,
-			created_at, updated_at
+			created_at, updated_at, claim_generation, active_attempt_id, deadline_at, outcome, waiting_reason
 		FROM tasks
 		WHERE id = $1 AND user_id = $2
 	`
@@ -218,7 +242,7 @@ func (r *PostgresTaskRepository) ListTasks(ctx context.Context, filter TaskFilte
 			manager_domain, title, goal, input_payload, output_payload,
 			status, priority, idempotency_key, leased_by, lease_expires_at,
 			retry_count, max_retries, failure_reason, scheduled_for, started_at, completed_at,
-			created_at, updated_at
+			created_at, updated_at, claim_generation, active_attempt_id, deadline_at, outcome, waiting_reason
 		FROM tasks
 		WHERE ($1::uuid IS NULL OR user_id = $1)
 		  AND ($2::task_status IS NULL OR status = $2)
@@ -266,12 +290,12 @@ func (r *PostgresTaskRepository) UpdateTask(ctx context.Context, t *domain.Task)
 			started_at = $9,
 			completed_at = $10,
 			updated_at = $11
-		WHERE id = $1
+		WHERE id = $1 AND ($12::bigint IS NULL OR (claim_generation=$12 AND status='RUNNING' AND lease_expires_at>clock_timestamp()))
 	`
 	cmd, err := r.pool.Exec(ctx, query,
 		t.ID, t.Status, t.OutputPayload, t.LeasedBy, t.LeaseExpiresAt,
 		t.RetryCount, t.FailureReason, t.ScheduledFor, t.StartedAt, t.CompletedAt,
-		t.UpdatedAt,
+		t.UpdatedAt, domain.TaskClaimGeneration(ctx, t.ID),
 	)
 	if err != nil {
 		return fmt.Errorf("update task: %w", err)
@@ -319,7 +343,7 @@ func (r *PostgresTaskRepository) ClaimNextTask(ctx context.Context, workerID str
 	query := `
 		UPDATE tasks
 		SET 
-			status = 'RUNNING',
+			status = 'RUNNING', claim_generation=claim_generation+($4::boolean)::integer,
 			leased_by = $1,
 			lease_expires_at = $2,
 			started_at = COALESCE(started_at, $3),
@@ -340,10 +364,10 @@ func (r *PostgresTaskRepository) ClaimNextTask(ctx context.Context, workerID str
 			manager_domain, title, goal, input_payload, output_payload,
 			status, priority, idempotency_key, leased_by, lease_expires_at,
 			retry_count, max_retries, failure_reason, scheduled_for, started_at, completed_at,
-			created_at, updated_at
+			created_at, updated_at, claim_generation, active_attempt_id, deadline_at, outcome, waiting_reason
 	`
 
-	row := r.pool.QueryRow(ctx, query, workerID, leaseExpires, now)
+	row := r.pool.QueryRow(ctx, query, workerID, leaseExpires, now, domain.FencedDispatch(ctx))
 	task, err := scanTask(row)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -361,12 +385,12 @@ func (r *PostgresTaskRepository) RenewLease(ctx context.Context, taskID uuid.UUI
 
 	query := `
 		UPDATE tasks
-		SET lease_expires_at = $1, updated_at = $2
+		SET lease_expires_at = LEAST($1::timestamptz,deadline_at), updated_at = $2
 		WHERE id = $3 
-		  AND leased_by = $4 
-		  AND status = 'RUNNING'
+		  AND leased_by = $4 AND lease_expires_at > clock_timestamp()
+		  AND (($5::bigint IS NULL AND active_attempt_id IS NULL) OR claim_generation = $5) AND status = 'RUNNING'
 	`
-	cmd, err := r.pool.Exec(ctx, query, leaseExpires, now, taskID, workerID)
+	cmd, err := r.pool.Exec(ctx, query, leaseExpires, now, taskID, workerID, domain.TaskClaimGeneration(ctx, taskID))
 	if err != nil {
 		return fmt.Errorf("renew lease: %w", err)
 	}
@@ -383,9 +407,11 @@ func (r *PostgresTaskRepository) CompleteTask(ctx context.Context, taskID uuid.U
 	}
 
 	query := `
-		UPDATE tasks
+		WITH completed AS (UPDATE tasks
 		SET 
 			status = 'COMPLETED',
+            outcome=CASE WHEN input_payload->>'kind'='phone_app_launch' THEN 'verified' ELSE outcome END,
+            waiting_reason=NULL,
 			output_payload = $1,
 			completed_at = $2,
 			started_at = COALESCE(started_at, $2),
@@ -393,10 +419,19 @@ func (r *PostgresTaskRepository) CompleteTask(ctx context.Context, taskID uuid.U
 			lease_expires_at = NULL,
 			updated_at = $2
 		WHERE id = $3 
-		  AND (leased_by = $4 OR $4 = 'JJ_ORCHESTRATOR') 
-		  AND status IN ('RUNNING', 'VERIFYING')
-	`
-	cmd, err := r.pool.Exec(ctx, query, output, now, taskID, workerID)
+		  AND ((leased_by = $4 AND lease_expires_at > clock_timestamp()) OR ($4 = 'JJ_ORCHESTRATOR' AND COALESCE(leased_by, 'JJ_ORCHESTRATOR') = 'JJ_ORCHESTRATOR'))
+		  AND (($5::bigint IS NULL AND active_attempt_id IS NULL) OR claim_generation = $5) AND status IN ('RUNNING', 'VERIFYING')
+          AND (input_payload->>'kind' IS DISTINCT FROM 'phone_app_launch' OR
+               ($5 IS NOT NULL AND input_payload->>'target_worker'=$4 AND input_payload->>'package'='com.spotify.music'
+                AND ($1::jsonb->'receipt') @> jsonb_build_object(
+                    'intent_id',id,'claim_generation',claim_generation,'package',input_payload->>'package','state','intent_accepted')))
+        RETURNING id,user_id,claim_generation)
+        INSERT INTO task_events(task_id,user_id,event_type,message,metadata)
+        SELECT id,user_id,'STATUS_CHANGE','Task execution completed successfully',
+               jsonb_build_object('claim_generation',claim_generation,'worker_id',$4::text)
+        FROM completed
+    `
+	cmd, err := r.pool.Exec(ctx, query, output, now, taskID, workerID, domain.TaskClaimGeneration(ctx, taskID))
 	if err != nil {
 		return fmt.Errorf("complete task: %w", err)
 	}
@@ -434,22 +469,23 @@ func (r *PostgresTaskRepository) FailTask(ctx context.Context, taskID uuid.UUID,
 				leased_by = NULL,
 				lease_expires_at = NULL,
 				updated_at = $3::timestamptz
-			WHERE id = $4 AND (leased_by = $5 OR $5 = 'JJ_ORCHESTRATOR') AND status IN ('RUNNING', 'VERIFYING')
+			WHERE id = $4 AND (($6::bigint IS NULL AND active_attempt_id IS NULL) OR claim_generation = $6) AND ((leased_by = $5 AND lease_expires_at > clock_timestamp()) OR ($5 = 'JJ_ORCHESTRATOR' AND COALESCE(leased_by, 'JJ_ORCHESTRATOR') = 'JJ_ORCHESTRATOR')) AND status IN ('RUNNING', 'VERIFYING')
 		`
-		args = []any{reason, scheduledFor, now, taskID, workerID}
+		args = []any{reason, scheduledFor, now, taskID, workerID, domain.TaskClaimGeneration(ctx, taskID)}
 	} else {
 		query = `
 			UPDATE tasks
 			SET 
 				status = 'FAILED',
+                outcome=CASE WHEN input_payload->>'kind'='phone_app_launch' THEN 'failed' ELSE outcome END,
 				failure_reason = $1,
 				completed_at = $2::timestamptz,
 				leased_by = NULL,
 				lease_expires_at = NULL,
 				updated_at = $2::timestamptz
-			WHERE id = $3 AND (leased_by = $4 OR $4 = 'JJ_ORCHESTRATOR') AND status IN ('RUNNING', 'VERIFYING')
+			WHERE id = $3 AND (($5::bigint IS NULL AND active_attempt_id IS NULL) OR claim_generation = $5) AND ((leased_by = $4 AND lease_expires_at > clock_timestamp()) OR ($4 = 'JJ_ORCHESTRATOR' AND COALESCE(leased_by, 'JJ_ORCHESTRATOR') = 'JJ_ORCHESTRATOR')) AND status IN ('RUNNING', 'VERIFYING')
 		`
-		args = []any{reason, now, taskID, workerID}
+		args = []any{reason, now, taskID, workerID, domain.TaskClaimGeneration(ctx, taskID)}
 	}
 
 	cmd, err := r.pool.Exec(ctx, query, args...)
@@ -473,9 +509,9 @@ func (r *PostgresTaskRepository) CancelTask(ctx context.Context, taskID uuid.UUI
 			leased_by = NULL,
 			lease_expires_at = NULL,
 			updated_at = $2
-		WHERE id = $3 AND status NOT IN ('COMPLETED', 'FAILED', 'CANCELLED')
+		WHERE id = $3 AND ($4::bigint IS NULL OR (status='RUNNING' AND claim_generation=$4 AND lease_expires_at>clock_timestamp())) AND status NOT IN ('COMPLETED', 'FAILED', 'CANCELLED')
 	`
-	cmd, err := r.pool.Exec(ctx, query, reason, now, taskID)
+	cmd, err := r.pool.Exec(ctx, query, reason, now, taskID, domain.TaskClaimGeneration(ctx, taskID))
 	if err != nil {
 		return fmt.Errorf("cancel task: %w", err)
 	}
@@ -505,7 +541,7 @@ func (r *PostgresTaskRepository) ResumeTask(ctx context.Context, taskID uuid.UUI
 			updated_at = $2::timestamptz
 		WHERE id = $1
 		  AND status IN ('FAILED', 'CANCELLED')
-		  AND parent_id IS NULL
+		  AND parent_id IS NULL AND COALESCE(input_payload->>'kind','') <> 'phone_app_launch'
 		  AND NOT EXISTS (SELECT 1 FROM orchestrations o WHERE o.root_task_id = tasks.id)
 	`
 	cmd, err := r.pool.Exec(ctx, query, taskID, now)
@@ -546,17 +582,27 @@ func (r *PostgresTaskRepository) DeleteTaskTree(ctx context.Context, taskID uuid
 func (r *PostgresTaskRepository) ReapExpiredLeases(ctx context.Context) (int64, error) {
 	now := time.Now().UTC()
 	query := `
+        WITH expired_intents AS (
+            UPDATE tasks SET status='CANCELLED', outcome='blocked',waiting_reason='device_offline',
+                failure_reason='Phone launch expired before dispatch', completed_at=$1, updated_at=$1
+            WHERE status='QUEUED' AND input_payload->>'kind'='phone_app_launch' AND deadline_at <= $1
+            RETURNING id,user_id
+        ), logged AS (
+            INSERT INTO task_events(task_id,user_id,event_type,message)
+            SELECT id,user_id,'STATUS_CHANGE','Phone launch expired before dispatch' FROM expired_intents
+        )
 		UPDATE tasks
 		SET 
 			status = CASE 
-				WHEN retry_count + 1 < max_retries THEN 'RETRYING'::task_status 
+				WHEN input_payload->>'kind' IS DISTINCT FROM 'phone_app_launch' AND retry_count + 1 < max_retries THEN 'RETRYING'::task_status
 				ELSE 'FAILED'::task_status 
 			END,
 			retry_count = retry_count + 1,
-			failure_reason = 'lease expired without heartbeat',
+			failure_reason = CASE WHEN input_payload->>'kind'='phone_app_launch' THEN 'Device receipt missing after dispatch' ELSE 'lease expired without heartbeat' END,
+            outcome=CASE WHEN input_payload->>'kind'='phone_app_launch' THEN 'externally_unknown' ELSE outcome END,
 			scheduled_for = $1::timestamptz,
 			completed_at = CASE 
-				WHEN retry_count + 1 >= max_retries THEN $1::timestamptz 
+				WHEN input_payload->>'kind'='phone_app_launch' OR retry_count + 1 >= max_retries THEN $1::timestamptz
 				ELSE NULL 
 			END,
 			leased_by = NULL,
@@ -890,13 +936,15 @@ func (r *PostgresTaskRepository) RecordAttempt(ctx context.Context, a *domain.Ta
 			fallback_reason = EXCLUDED.fallback_reason,
 			fallback_stage = EXCLUDED.fallback_stage,
 			usage = EXCLUDED.usage
-	`
+        WHERE task_attempts.task_id=EXCLUDED.task_id AND task_attempts.worker_id=EXCLUDED.worker_id
+          AND (task_attempts.status=EXCLUDED.status OR ($22::bigint IS NULL AND task_attempts.status='RUNNING'))
+    `
 	_, err := r.pool.Exec(ctx, query,
 		a.ID, a.TaskID, a.AgentID, a.WorkerID, a.AttemptNumber, a.Status,
 		a.PromptTokens, a.CompletionTokens, a.DurationMs, a.ErrorMessage,
 		a.StartedAt, a.CompletedAt, a.CreatedAt,
 		a.PlannedProvider, a.ActualProvider, a.Model, a.ExitCode,
-		a.TerminationReason, a.FallbackReason, a.FallbackStage, a.Usage,
+		a.TerminationReason, a.FallbackReason, a.FallbackStage, a.Usage, domain.TaskClaimGeneration(ctx, a.TaskID),
 	)
 	if err != nil {
 		return fmt.Errorf("record attempt: %w", err)
@@ -910,7 +958,7 @@ func (r *PostgresTaskRepository) GetAttempts(ctx context.Context, taskID uuid.UU
 			id, task_id, agent_id, worker_id, attempt_number, status,
 			prompt_tokens, completion_tokens, duration_ms, error_message,
 			started_at, completed_at, created_at,
-			planned_provider, actual_provider, model, exit_code,
+			COALESCE(planned_provider,''), COALESCE(actual_provider,''), COALESCE(model,''), exit_code,
 			termination_reason, fallback_reason, fallback_stage, usage
 		FROM task_attempts
 		WHERE task_id = $1
@@ -953,9 +1001,10 @@ func (r *PostgresTaskRepository) TransitionToApproval(ctx context.Context, taskI
 	taskQuery := `
 		UPDATE tasks
 		SET status = 'AWAITING_APPROVAL', updated_at = $1
-		WHERE id = $2 AND status IN ('RUNNING', 'QUEUED', 'WAITING_FOR_DEPENDENCY')
+		WHERE id = $2 AND ($3::bigint IS NULL OR (claim_generation=$3 AND status='RUNNING' AND lease_expires_at > clock_timestamp()))
+          AND status IN ('RUNNING', 'QUEUED', 'WAITING_FOR_DEPENDENCY')
 	`
-	cmd, err := tx.Exec(ctx, taskQuery, now, taskID)
+	cmd, err := tx.Exec(ctx, taskQuery, now, taskID, domain.TaskClaimGeneration(ctx, taskID))
 	if err != nil {
 		return fmt.Errorf("transition task to approval: %w", err)
 	}
@@ -1042,7 +1091,7 @@ func scanTask(s scannable) (*domain.Task, error) {
 		&t.ManagerDomain, &t.Title, &t.Goal, &t.InputPayload, &t.OutputPayload,
 		&t.Status, &t.Priority, &t.IdempotencyKey, &t.LeasedBy, &t.LeaseExpiresAt,
 		&t.RetryCount, &t.MaxRetries, &t.FailureReason, &t.ScheduledFor, &t.StartedAt, &t.CompletedAt,
-		&t.CreatedAt, &t.UpdatedAt,
+		&t.CreatedAt, &t.UpdatedAt, &t.ClaimGeneration, &t.ActiveAttemptID, &t.DeadlineAt, &t.Outcome, &t.WaitingReason,
 	)
 	if err != nil {
 		return nil, err
@@ -1106,7 +1155,7 @@ func (r *PostgresTaskRepository) CompactFinishedTasks(ctx context.Context, older
 }
 
 // ClaimNextTaskForHost implements TaskRepository.
-func (r *PostgresTaskRepository) ClaimNextTaskForHost(ctx context.Context, userID uuid.UUID, workerID string, caps []string, leaseDuration time.Duration) (*domain.Task, error) {
+func (r *PostgresTaskRepository) ClaimNextTaskForHost(ctx context.Context, userID uuid.UUID, workerID string, caps []string, leaseDuration time.Duration, legacyReadOnly bool) (*domain.Task, error) {
 	now := time.Now().UTC()
 	leaseExpires := now.Add(leaseDuration)
 	if caps == nil {
@@ -1115,15 +1164,19 @@ func (r *PostgresTaskRepository) ClaimNextTaskForHost(ctx context.Context, userI
 
 	query := `
 		UPDATE tasks
-		SET status = 'RUNNING',
-			leased_by = $1,
-			lease_expires_at = $2,
+		SET status = 'RUNNING', claim_generation = claim_generation + 1,
+			leased_by = $1, waiting_reason=NULL,
+			lease_expires_at = least($2::timestamptz,deadline_at),
 			started_at = COALESCE(started_at, $3),
 			updated_at = $3
 		WHERE id = (
 			SELECT id
 			FROM tasks
-			WHERE user_id = $4
+			WHERE user_id = $4 AND (deadline_at IS NULL OR deadline_at > clock_timestamp())
+                  AND (COALESCE(input_payload->>'kind','') <> 'phone_app_launch' OR input_payload->>'target_worker'=$1)
+                  AND (NOT $6::boolean OR (claim_generation=0 AND input_payload->'requires'='["files"]'::jsonb
+                      AND jsonb_typeof(input_payload->'knowledge_search')='object'
+                      AND (input_payload - 'requires' - 'knowledge_search')='{}'::jsonb))
 			  AND status IN ('QUEUED', 'RETRYING')
 			  AND (scheduled_for IS NULL OR scheduled_for <= $3)
 			  AND (input_payload->>'host_not_before' IS NULL OR input_payload->>'host_not_before' = '' OR (input_payload->>'host_not_before')::timestamptz <= $3)
@@ -1138,9 +1191,9 @@ func (r *PostgresTaskRepository) ClaimNextTaskForHost(ctx context.Context, userI
 			manager_domain, title, goal, input_payload, output_payload,
 			status, priority, idempotency_key, leased_by, lease_expires_at,
 			retry_count, max_retries, failure_reason, scheduled_for, started_at, completed_at,
-			created_at, updated_at
+			created_at, updated_at, claim_generation, active_attempt_id, deadline_at, outcome, waiting_reason
 	`
-	row := r.pool.QueryRow(ctx, query, workerID, leaseExpires, now, userID, caps)
+	row := r.pool.QueryRow(ctx, query, workerID, leaseExpires, now, userID, caps, legacyReadOnly)
 	task, err := scanTask(row)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -1162,7 +1215,7 @@ func (r *PostgresTaskRepository) ListTasksNeedingHosts(ctx context.Context, user
 			manager_domain, title, goal, input_payload, output_payload,
 			status, priority, idempotency_key, leased_by, lease_expires_at,
 			retry_count, max_retries, failure_reason, scheduled_for, started_at, completed_at,
-			created_at, updated_at
+			created_at, updated_at, claim_generation, active_attempt_id, deadline_at, outcome, waiting_reason
 		FROM tasks
 		WHERE user_id = $1 AND status IN ('QUEUED', 'RETRYING') AND `+needsHandsSQL("")+`
 		ORDER BY priority ASC, created_at ASC
@@ -1224,7 +1277,7 @@ func (r *PostgresTaskRepository) DeferToHost(ctx context.Context, taskID uuid.UU
 		SET status = 'QUEUED',
 		    input_payload = jsonb_set(COALESCE(NULLIF(input_payload::text, 'null'), '{}')::jsonb, '{requires}', '["agent"]'::jsonb),
 		    leased_by = NULL, lease_expires_at = NULL, started_at = NULL, updated_at = NOW()
-		WHERE id = $1 AND status = 'RUNNING'`, taskID)
+		WHERE id = $1 AND status = 'RUNNING' AND (($2::bigint IS NULL AND active_attempt_id IS NULL) OR (claim_generation=$2 AND lease_expires_at>clock_timestamp()))`, taskID, domain.TaskClaimGeneration(ctx, taskID))
 	if err != nil {
 		return fmt.Errorf("defer task to host: %w", err)
 	}
@@ -1246,7 +1299,7 @@ func (r *PostgresTaskRepository) DueReminders(ctx context.Context, userID uuid.U
 			manager_domain, title, goal, input_payload, output_payload,
 			status, priority, idempotency_key, leased_by, lease_expires_at,
 			retry_count, max_retries, failure_reason, scheduled_for, started_at, completed_at,
-			created_at, updated_at
+			created_at, updated_at, claim_generation, active_attempt_id, deadline_at, outcome, waiting_reason
 		FROM tasks
 		WHERE user_id = $1 AND status IN ('QUEUED', 'RETRYING') AND scheduled_for <= $2
 		  AND left(title, length($3::text)) = $3::text
@@ -1311,7 +1364,7 @@ func (r *PostgresTaskRepository) LeaseNextCodeTask(ctx context.Context, workerID
 			manager_domain, title, goal, input_payload, output_payload,
 			status, priority, idempotency_key, leased_by, lease_expires_at,
 			retry_count, max_retries, failure_reason, scheduled_for, started_at, completed_at,
-			created_at, updated_at`, workerID, now.Add(leaseDuration), now, skip)
+			created_at, updated_at, claim_generation, active_attempt_id, deadline_at, outcome, waiting_reason`, workerID, now.Add(leaseDuration), now, skip)
 	task, err := scanTask(row)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -1320,6 +1373,18 @@ func (r *PostgresTaskRepository) LeaseNextCodeTask(ctx context.Context, workerID
 		return nil, fmt.Errorf("lease next code task: %w", err)
 	}
 	return task, nil
+}
+
+// MarkAgentJobsWaitingForProvider records the missing inline executor on due cloud jobs.
+// Jobs assigned to a JJ brain remain eligible for their registered host.
+func (r *PostgresTaskRepository) MarkAgentJobsWaitingForProvider(ctx context.Context) error {
+	_, err := r.pool.Exec(ctx, `
+        UPDATE tasks SET waiting_reason='provider_unavailable', updated_at=now()
+        WHERE status IN ('QUEUED','RETRYING') AND leased_by IS NULL
+          AND (scheduled_for IS NULL OR scheduled_for <= now())
+          AND NOT (`+notAgentJobSQL("")+`) AND NOT COALESCE(`+agentJobBrainSQL("")+`,false)
+          AND waiting_reason IS DISTINCT FROM 'provider_unavailable'`)
+	return err
 }
 
 // LeaseNextAgentJob leases the due agent job that has waited longest since it last ran, so several jobs take turns
@@ -1332,7 +1397,7 @@ func (r *PostgresTaskRepository) LeaseNextAgentJob(ctx context.Context, workerID
 	}
 	row := r.pool.QueryRow(ctx, `
 		UPDATE tasks
-		SET status = 'RUNNING', leased_by = $1, lease_expires_at = $2, started_at = COALESCE(started_at, $3), updated_at = $3
+		SET status = 'RUNNING', waiting_reason=NULL, leased_by = $1, lease_expires_at = $2, started_at = COALESCE(started_at, $3), updated_at = $3
 		WHERE id = (
 			SELECT id
 			FROM tasks
@@ -1350,7 +1415,7 @@ func (r *PostgresTaskRepository) LeaseNextAgentJob(ctx context.Context, workerID
 			manager_domain, title, goal, input_payload, output_payload,
 			status, priority, idempotency_key, leased_by, lease_expires_at,
 			retry_count, max_retries, failure_reason, scheduled_for, started_at, completed_at,
-			created_at, updated_at`, workerID, now.Add(leaseDuration), now, skip)
+			created_at, updated_at, claim_generation, active_attempt_id, deadline_at, outcome, waiting_reason`, workerID, now.Add(leaseDuration), now, skip)
 	task, err := scanTask(row)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -1420,7 +1485,7 @@ func (r *PostgresTaskRepository) ClaimTaskByID(ctx context.Context, taskID uuid.
 			manager_domain, title, goal, input_payload, output_payload,
 			status, priority, idempotency_key, leased_by, lease_expires_at,
 			retry_count, max_retries, failure_reason, scheduled_for, started_at, completed_at,
-			created_at, updated_at
+			created_at, updated_at, claim_generation, active_attempt_id, deadline_at, outcome, waiting_reason
 	`
 
 	row := r.pool.QueryRow(ctx, query, workerID, leaseExpires, now, taskID)

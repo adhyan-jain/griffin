@@ -1,7 +1,6 @@
 package domain
 
 import (
-	"fmt"
 	"strings"
 )
 
@@ -100,28 +99,6 @@ func RequiresApproval(capabilities []string, actionType string) (bool, ApprovalR
 	}
 
 	return requires, highestRisk
-}
-
-// ValidateCapabilities ensures all requested capabilities are valid and contained within allowed bounds.
-func ValidateCapabilities(requested []string, allowed []string) error {
-	allowedSet := make(map[string]bool, len(allowed))
-	for _, a := range allowed {
-		allowedSet[strings.TrimSpace(a)] = true
-	}
-
-	for _, req := range requested {
-		cleaned := strings.TrimSpace(req)
-		if cleaned == "" {
-			continue
-		}
-		if !IsKnownCapability(cleaned) {
-			return fmt.Errorf("%w: unknown capability '%s'", ErrValidation, cleaned)
-		}
-		if len(allowed) > 0 && !allowedSet[cleaned] {
-			return fmt.Errorf("%w: capability '%s' is not permitted for this agent/worker", ErrForbidden, cleaned)
-		}
-	}
-	return nil
 }
 
 func riskLevelWeight(level ApprovalRiskLevel) int {

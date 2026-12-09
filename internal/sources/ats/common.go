@@ -77,13 +77,6 @@ func (r *run) finish() jobs.Scan {
 	return s
 }
 
-// failedScan is a scan that read nothing.
-func (f *Fetcher) failedScan(source, target string, err error) jobs.Scan {
-	r := f.begin(source, target)
-	r.pageFailed(err)
-	return r.finish()
-}
-
 func orDefault(f *Fetcher) *Fetcher {
 	if f == nil {
 		return NewFetcher()
@@ -256,29 +249,6 @@ func (s *flexString) UnmarshalJSON(b []byte) error {
 			return fmt.Errorf("not a string or number: %s", t)
 		}
 		*s = flexString(n.String())
-	}
-	return nil
-}
-
-// stringList reads one string or an array of strings (schema.org allows both).
-type stringList []string
-
-func (l *stringList) UnmarshalJSON(b []byte) error {
-	var one string
-	if json.Unmarshal(b, &one) == nil {
-		if one = strings.TrimSpace(one); one != "" {
-			*l = stringList{one}
-		}
-		return nil
-	}
-	var many []string
-	if err := json.Unmarshal(b, &many); err != nil {
-		return nil // an unexpected shape is "not given", not an error for the whole board
-	}
-	for _, m := range many {
-		if m = strings.TrimSpace(m); m != "" {
-			*l = append(*l, m)
-		}
 	}
 	return nil
 }

@@ -16,15 +16,6 @@ type WakeupConfig struct {
 	MaxStoppingRetries int           // Maximum retries while awaiting stopping -> stopped transition
 }
 
-// DefaultWakeupConfig returns safe production defaults.
-func DefaultWakeupConfig() WakeupConfig {
-	return WakeupConfig{
-		CooldownWindow:     30 * time.Second,
-		StoppingRetryDelay: 2 * time.Second,
-		MaxStoppingRetries: 5,
-	}
-}
-
 // WakeupController accepts task wake-up requests and idempotently ensures the runner is active.
 type WakeupController struct {
 	mgr         InstanceManager

@@ -12,9 +12,9 @@ Griffin is not a chatbot with plugins. It acts on *your* devices, in *your* sign
 - **Talk a job through first.** "Let's discuss the internship filter first." Refine it, then say "go ahead".
 - **You stay in control.** Approvals are bound to the exact action (a digest of recipient and text). Editing a draft re-binds it. A permission dashboard sets what each app may do. The agent's own device can never approve its own message.
 
-## Honest status
+## Runtime status
 
-Built and tested: the task engine, approvals (with editing), the outreach engine, the browser hand (against a real headless Chromium and a local page), the web app and the Android assistant. **Not yet tried against real Gmail or LinkedIn, and not yet confirmed on a physical phone.** Not built: the phone-side device-use hand and inbox reply watching. See [`docs/ROADMAP.md`](./docs/ROADMAP.md) for the full table.
+See the [pipeline audit](docs/pipeline-audit.md) for the production task and schedule findings, document access gaps, and Bedrock cost estimate.
 
 **Be careful with automation of accounts.** LinkedIn and some other sites restrict automated use. Griffin's limits are conservative by default and approval is mandatory, but you are responsible for your accounts.
 
@@ -93,7 +93,7 @@ Migrations apply on server start and in the test suite; `make migrate` applies t
 - [`docs/PRD.md`](./docs/PRD.md): what the product is and why; sections 7.22 and 7.23 cover outreach and discussion.
 - [`evolution.md`](./evolution.md): how the design changed over time.
 - [`agents.md`](./agents.md): the operating manual for AI agents working on this repo.
-- [`docs/ROADMAP.md`](./docs/ROADMAP.md): what is verified, what is not, and what is next.
+- [`habit.md`](./habit.md) records the owner’s workflow and language preferences.
 
 ## License
 

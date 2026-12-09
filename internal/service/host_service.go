@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 
@@ -132,14 +133,14 @@ func (c ClaimResult) MarshalJSON() ([]byte, error) {
 
 // Claim leases the next task this host can do, or returns nil when there is none. Claiming counts as
 // contact. A paused host is never given work.
-func (s *HostService) Claim(ctx context.Context, h *domain.Host) (*ClaimResult, error) {
+func (s *HostService) Claim(ctx context.Context, h *domain.Host, legacyReadOnly bool) (*ClaimResult, error) {
 	if err := s.hosts.Touch(ctx, h.ID, nil, "", s.now()); err != nil {
 		return nil, err
 	}
 	if h.Paused {
 		return nil, nil
 	}
-	task, err := s.tasks.ClaimNextTaskForHost(ctx, h.UserID, h.WorkerID(), h.EffectiveCapabilities(), s.leaseDuration)
+	task, err := s.tasks.ClaimNextTaskForHost(ctx, h.UserID, h.WorkerID(), h.EffectiveCapabilities(), s.leaseDuration, legacyReadOnly)
 	if err != nil {
 		return nil, fmt.Errorf("host_service: claim: %w", err)
 	}
@@ -152,15 +153,6 @@ func (s *HostService) Claim(ctx context.Context, h *domain.Host) (*ClaimResult, 
 		EventType: "STATUS_CHANGE",
 		Message:   fmt.Sprintf("Task claimed by %s host %q", h.Kind, h.Name),
 		Metadata:  meta,
-	})
-	// The Attempts tab shows host runs like any other run: one attempt per try, upserted by a stable id.
-	_ = s.tasks.RecordAttempt(ctx, &domain.TaskAttempt{
-		ID:            hostAttemptID(task.ID, task.RetryCount+1),
-		TaskID:        task.ID,
-		WorkerID:      h.WorkerID(),
-		AttemptNumber: task.RetryCount + 1,
-		Status:        "RUNNING",
-		StartedAt:     s.now(),
 	})
 	res := &ClaimResult{Task: task}
 	if deps, derr := s.tasks.GetDependencyOutputs(ctx, task.ID); derr != nil {
@@ -227,6 +219,29 @@ func (s *HostService) CanCover(ctx context.Context, userID uuid.UUID, required [
 		return true // if we cannot tell, do not claim a device is missing
 	}
 	return domain.AnyHostCovers(hosts, required, s.now())
+}
+
+// LaunchTarget binds an intent to a single owner-granted phone, including an
+// offline phone that can reconnect before the intent's deadline.
+func (s *HostService) LaunchTarget(ctx context.Context, user uuid.UUID) (*domain.Host, string, error) {
+	hosts, err := s.hosts.ListHosts(ctx, user)
+	if err != nil {
+		return nil, "", err
+	}
+	var candidate *domain.Host
+	for _, host := range hosts {
+		if host.Kind != domain.HostKindPhone || host.Paused || !slices.Contains(host.Capabilities, domain.HostCapPhoneApps) {
+			continue
+		}
+		if candidate != nil {
+			return nil, "More than one phone can open apps. Select one phone in Devices before launching Spotify.", nil
+		}
+		candidate = host
+	}
+	if candidate == nil {
+		return nil, "Register a phone and grant phone apps in Devices to open Spotify.", nil
+	}
+	return candidate, "", nil
 }
 
 // SetPaused pauses or resumes a host.
@@ -343,7 +358,7 @@ type AttemptHandle struct {
 // BeginFinish captures the attempt for a task the host is about to finish.
 func (s *HostService) BeginFinish(ctx context.Context, h *domain.Host, taskID uuid.UUID) *AttemptHandle {
 	task, err := s.tasks.GetTaskByID(ctx, taskID)
-	if err != nil || task == nil {
+	if err != nil || task == nil || task.ClaimGeneration != 0 || task.ActiveAttemptID != nil || task.LeasedBy == nil || *task.LeasedBy != h.WorkerID() || task.LeaseExpiresAt == nil || !task.LeaseExpiresAt.After(s.now()) {
 		return nil
 	}
 	ah := &AttemptHandle{id: hostAttemptID(taskID, task.RetryCount+1), taskID: taskID, number: task.RetryCount + 1, started: s.now()}
@@ -384,7 +399,10 @@ func (s *HostService) LeasedTask(ctx context.Context, h *domain.Host, taskID uui
 	if err != nil || task == nil {
 		return nil, domain.ErrNotFound
 	}
-	if task.UserID != h.UserID || task.LeasedBy == nil || *task.LeasedBy != h.WorkerID() || task.Status != domain.TaskStatusRunning {
+	if domain.PhoneLaunchOf(task) != nil && (h.Paused || h.Kind != domain.HostKindPhone || !slices.Contains(h.EffectiveCapabilities(), domain.HostCapPhoneApps)) {
+		return nil, domain.ErrForbidden
+	}
+	if task.UserID != h.UserID || task.LeasedBy == nil || *task.LeasedBy != h.WorkerID() || task.Status != domain.TaskStatusRunning || task.LeaseExpiresAt == nil || !task.LeaseExpiresAt.After(s.now()) {
 		return nil, domain.ErrNotFound
 	}
 	return task, nil

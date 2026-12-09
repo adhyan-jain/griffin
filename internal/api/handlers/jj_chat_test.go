@@ -485,8 +485,8 @@ func (s *stubChatAgent) BrainContext(ctx context.Context, userID, convID uuid.UU
 func (s *stubChatAgent) RecordUserTurn(ctx context.Context, userID, convID uuid.UUID, message string) (uuid.UUID, error) {
 	return uuid.New(), nil
 }
-func (s *stubChatAgent) CompleteJJTurn(ctx context.Context, task *domain.Task, rawOutput json.RawMessage) (json.RawMessage, error) {
-	return rawOutput, nil
+func (s *stubChatAgent) PrepareJJTurn(ctx context.Context, task *domain.Task, rawOutput json.RawMessage) (json.RawMessage, func(context.Context) error, error) {
+	return rawOutput, nil, nil
 }
 func (s *stubChatAgent) FailJJTurn(ctx context.Context, task *domain.Task, reason string) (json.RawMessage, error) {
 	return nil, nil
@@ -546,4 +546,32 @@ func TestJJChat_RouterAttachesManagerDomainToObjective(t *testing.T) {
 	err = json.Unmarshal(o.last.Context, &ctxMap)
 	require.NoError(t, err)
 	assert.Equal(t, "finance", ctxMap.ManagerDomain)
+}
+
+func TestSpotifyLaunchBypassesReasoning(t *testing.T) {
+	wake := &chatWake{}
+	h, store, objectives := newChat(wake, true)
+	h.WithAgent(&stubChatAgent{reply: "unexpected model call"})
+	h.WithPhoneTarget(func(context.Context, uuid.UUID) (*domain.Host, string, error) {
+		return &domain.Host{ID: uuid.New(), Name: "phone"}, "", nil
+	})
+	user := uuid.New()
+	code, res := sendChat(t, h, user, `{"message":"Open Spotify","idempotency_key":"one-launch"}`, nil)
+	require.Equal(t, http.StatusCreated, code)
+	require.Len(t, store.tasks, 1)
+	require.JSONEq(t, `["phone_apps"]`, string(mustPayloadField(t, store.tasks[0], "requires")))
+	require.Equal(t, 0, wake.calls)
+	require.Equal(t, 0, objectives.calls)
+	require.NotEmpty(t, res.Data.TaskID)
+	code, dup := sendChat(t, h, user, `{"message":"Open Spotify","idempotency_key":"one-launch"}`, nil)
+	require.Equal(t, http.StatusOK, code)
+	require.Equal(t, res.Data.TaskID, dup.Data.TaskID)
+	require.Len(t, store.tasks, 1)
+}
+
+func mustPayloadField(t *testing.T, task *domain.Task, key string) json.RawMessage {
+	t.Helper()
+	var p map[string]json.RawMessage
+	require.NoError(t, json.Unmarshal(task.InputPayload, &p))
+	return p[key]
 }

@@ -44,7 +44,8 @@ type Config struct {
 	GeminiAPIKey        string // fast voice model key; empty disables the fast path (chat then waits for the worker)
 	GeminiModel         string // default gemini-flash-lite-latest
 	GeminiAgentModel    string // the chat agent model (function calling); default gemini-flash-latest
-	HostsEnabled        bool   // Host API for laptop/phone hosts (ADR-074); off until the owner turns it on
+	MorningBriefShadow  bool
+	HostsEnabled        bool // Host API for laptop/phone hosts (ADR-074); off until the owner turns it on
 	ClaudeBinary        string
 	// AlumniGraduationCutoff: a person qualifies for alumni research when their known graduation year is this or earlier; an unknown year never does.
 	AlumniGraduationCutoff     int
@@ -143,6 +144,7 @@ func Load() (*Config, error) {
 		MaxConcurrentWorkers:            getEnvAsInt("MAX_CONCURRENT_WORKERS", 2),
 		AIProvider:                      getEnv("AI_PROVIDER", "antigravity"),
 		ClaudeEnabled:                   getEnvAsBool("CLAUDE_ENABLED", false),
+		MorningBriefShadow:              getEnvAsBool("MORNING_BRIEF_SHADOW_ENABLED", false),
 		HostsEnabled:                    getEnvAsBool("HOSTS_ENABLED", false),
 		ClaudeLead:                      getEnvAsBool("CLAUDE_LEAD", false),
 		ClaudeLeadModel:                 getEnv("CLAUDE_LEAD_MODEL", "sonnet"),

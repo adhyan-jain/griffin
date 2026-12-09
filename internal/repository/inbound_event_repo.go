@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"time"
 
 	"github.com/google/uuid"
 	"github.com/griffin/core/internal/database"
@@ -150,58 +149,6 @@ func (r *InboundEventRepository) ListActionable(ctx context.Context, userID uuid
 			&linksBytes,
 		); err != nil {
 			return nil, fmt.Errorf("scan actionable inbound event: %w", err)
-		}
-		ev.Category = domain.EventCategory(cat)
-		ev.Payload = json.RawMessage(rawPayload)
-		if len(linksBytes) > 0 {
-			_ = json.Unmarshal(linksBytes, &ev.Links)
-		}
-		out = append(out, ev)
-	}
-	return out, rows.Err()
-}
-
-// ListTriagedActionable returns actionable or triaged positive interest / assessment link events since a given timestamp.
-func (r *InboundEventRepository) ListTriagedActionable(ctx context.Context, userID uuid.UUID, since time.Time, limit int) ([]*domain.InboundEvent, error) {
-	if limit <= 0 || limit > 100 {
-		limit = 20
-	}
-	query := `
-		SELECT id, user_id, source, package_name, category, title, text, actionable, triage_action, payload, created_at, triage_class, triage_p, deadline_at, links
-		FROM inbound_events
-		WHERE user_id = $1 AND (triage_class IN ('POSITIVE_INTEREST', 'ASSESSMENT_LINK') OR actionable = true) AND created_at >= $2
-		ORDER BY created_at DESC
-		LIMIT $3`
-	rows, err := r.pool.Query(ctx, query, userID, since, limit)
-	if err != nil {
-		return nil, fmt.Errorf("list triaged actionable events: %w", err)
-	}
-	defer rows.Close()
-
-	var out []*domain.InboundEvent
-	for rows.Next() {
-		ev := &domain.InboundEvent{}
-		var cat string
-		var rawPayload []byte
-		var linksBytes []byte
-		if err := rows.Scan(
-			&ev.ID,
-			&ev.UserID,
-			&ev.Source,
-			&ev.PackageName,
-			&cat,
-			&ev.Title,
-			&ev.Text,
-			&ev.Actionable,
-			&ev.TriageAction,
-			&rawPayload,
-			&ev.CreatedAt,
-			&ev.TriageClass,
-			&ev.TriageP,
-			&ev.DeadlineAt,
-			&linksBytes,
-		); err != nil {
-			return nil, fmt.Errorf("scan triaged actionable event: %w", err)
 		}
 		ev.Category = domain.EventCategory(cat)
 		ev.Payload = json.RawMessage(rawPayload)

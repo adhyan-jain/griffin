@@ -1340,3 +1340,17 @@ This document is the canonical ledger of all architectural, product, engineering
 
 
 
+
+### ADR-148. Bind execution attempts to a claim generation
+
+An upgraded host or in-process cloud worker advances the task's generation at claim time. PostgreSQL opens the attempt in that transaction and closes it when the lease holder or execution state changes. A completion writes the task event in the same statement as the status update. Attempt telemetry can arrive separately. The generation travels with heartbeats, approvals and results. An expired generation cannot complete or renew its task.
+
+The Spotify pilot accepts a receipt for one Android package, task and generation. Its recorded outcome describes Android accepting the launch intent. A lost completion response can be acknowledged again. The morning brief pilot uses a separate occurrence type with a stored result and no delivery authority. Both contracts can be exercised with deterministic fixtures before the device and source canaries.
+
+Rollout starts with a restored staging backup, the exact-row review and an owner-approved change window. Drain active upgraded claims before rolling back writers. The maintenance repair records the original status in the task event and preserves existing timing, provider and usage data.
+
+### ADR-149. Encrypt local production backups and rehearse schema changes against restored data
+
+The owner approved an encrypted local backup for the first release rehearsal. Stream a read-only PostgreSQL custom-format dump directly into GPG encryption, keep the encrypted file outside the checkout with owner-only permissions, and keep its private keyring in a separate owner-only directory. Record the ciphertext checksum and restore evidence. The current key has no passphrase, so host account and disk protection are part of the backup's security boundary.
+
+Restore into an isolated local PostgreSQL database, compare the restored migration checksums and operational inventory with a fresh read-only production report, then rehearse pending migrations and the exact-fingerprint repair there. Local PostgreSQL cannot load Supabase Vault, so omit its extension and `vault.secrets` data from the rehearsal catalog while retaining them in the encrypted full backup. Remove the disposable decrypted database and WAL after verification. Production migrations and repair remain separate owner-approved actions after review of a fresh exact-row report. The December 9 rehearsal applied migrations 28–32 and repaired 114 candidates in staging only; [the audit](docs/pipeline-audit.md) has the checksum and results.

@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -77,6 +78,10 @@ func (c *Client) doBody(ctx context.Context, method, path string, rd io.Reader, 
 	}
 	req.Header.Set("Authorization", "Bearer "+c.token)
 	req.Header.Set("Content-Type", contentType)
+	req.Header.Set(domain.HostProtocolHeader, "2")
+	if _, generation, ok := domain.CurrentTaskClaim(ctx); ok {
+		req.Header.Set(domain.ClaimGenerationHeader, strconv.FormatInt(generation, 10))
+	}
 	resp, err := c.http.Do(req)
 	if err != nil {
 		return false, fmt.Errorf("%s %s: %w", method, path, scrub(err, c.token))

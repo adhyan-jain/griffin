@@ -91,7 +91,7 @@ func TestHostsUnderRLSEnforcedRoles(t *testing.T) {
 	}
 
 	// The host authenticates through the explicit system path and is given only its owner's work.
-	bearer := map[string]string{"Authorization": "Bearer " + reg.Token}
+	bearer := map[string]string{"Authorization": "Bearer " + reg.Token, domain.HostProtocolHeader: "2"}
 	if code, body := doJSON(t, ts, "POST", "/api/v1/host/heartbeat", "", bearer, map[string]any{"capabilities": []string{"agent"}}); code != http.StatusOK {
 		t.Fatalf("host heartbeat through the system path: %d %s", code, body)
 	}

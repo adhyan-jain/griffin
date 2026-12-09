@@ -34,7 +34,7 @@ func BorrowCookies(srcProfile, dstProfile string, hostSuffixes []string) (int, e
 		if !hostSuffixRe.MatchString(h) {
 			return 0, fmt.Errorf("refusing odd site name %q", h)
 		}
-		conds = append(conds, fmt.Sprintf("host_key LIKE '%%%s'", h))
+		conds = append(conds, fmt.Sprintf("(host_key = '%s' OR host_key LIKE '%%.%s')", h, h))
 	}
 	where := strings.Join(conds, " OR ")
 	src, err := cookieDB(srcProfile)
@@ -50,10 +50,12 @@ func BorrowCookies(srcProfile, dstProfile string, hostSuffixes []string) (int, e
 	}
 	// The source is attached read-only and immutable, so a running Chrome is never disturbed.
 	script := fmt.Sprintf(`ATTACH 'file:%s?mode=ro&immutable=1' AS s;
+BEGIN;
 DELETE FROM main.cookies WHERE %s;
 INSERT INTO main.cookies SELECT * FROM s.cookies WHERE %s;
-SELECT changes();`, strings.ReplaceAll(src, "'", "''"), where, where)
-	out, err := exec.Command("sqlite3", "-cmd", ".parameter init", dst, script).CombinedOutput()
+SELECT changes();
+COMMIT;`, strings.ReplaceAll(src, "'", "''"), where, where)
+	out, err := exec.Command("sqlite3", "-bail", dst, script).CombinedOutput()
 	if err != nil {
 		return 0, fmt.Errorf("could not copy the cookies: %v: %s", err, strings.TrimSpace(string(out)))
 	}

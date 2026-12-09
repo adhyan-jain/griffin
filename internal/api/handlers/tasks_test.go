@@ -54,7 +54,7 @@ func (r *mockTaskRepoForTasksTest) UpdateTask(context.Context, *domain.Task) err
 func (r *mockTaskRepoForTasksTest) ClaimNextTask(context.Context, string, time.Duration) (*domain.Task, error) {
 	return nil, nil
 }
-func (r *mockTaskRepoForTasksTest) ClaimNextTaskForHost(context.Context, uuid.UUID, string, []string, time.Duration) (*domain.Task, error) {
+func (r *mockTaskRepoForTasksTest) ClaimNextTaskForHost(context.Context, uuid.UUID, string, []string, time.Duration, bool) (*domain.Task, error) {
 	return nil, nil
 }
 func (r *mockTaskRepoForTasksTest) ListTasksNeedingHosts(context.Context, uuid.UUID, int) ([]*domain.Task, error) {
@@ -203,4 +203,8 @@ func TestCreateTask_RoutesJJObjectiveToOrchestrator(t *testing.T) {
 	assert.True(t, envelope.Success)
 	assert.Equal(t, rootID, envelope.Data.ID)
 	assert.Equal(t, "sned a whatsapp message to bhai saying hello", envelope.Data.Goal)
+}
+
+func (r *mockTaskRepoForTasksTest) CreateHeldProposal(context.Context, *domain.Task, *domain.Approval) error {
+	panic("unexpected proposal in task handler test")
 }

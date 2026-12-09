@@ -97,3 +97,11 @@ describe("deriveNow: device-run steps", () => {
     expect(n.worker).toBe("Your device");
   });
 });
+
+describe("phone launch receipts", () => {
+  const phoneTask = { ...task, input_payload: { kind: "phone_app_launch" } };
+  it("shows the acknowledged action and the missing-receipt outcome separately", () => {
+    expect(deriveNow({ ...phoneTask, status: "COMPLETED", outcome: "verified" }, [], []).stage).toBe("Android accepted the Spotify launch");
+    expect(deriveNow({ ...phoneTask, status: "FAILED", outcome: "externally_unknown" }, [], []).stage).toContain("Launch unconfirmed");
+  });
+});

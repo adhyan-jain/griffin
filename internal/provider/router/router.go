@@ -33,8 +33,22 @@ func New(agy, claude worker.TaskExecutor, logger *slog.Logger) *Router {
 
 func (r *Router) Name() string { return "router" }
 
-// IsHealthy follows the primary provider: the system is usable as long as agy is.
-func (r *Router) IsHealthy(ctx context.Context) (bool, error) { return r.agy.IsHealthy(ctx) }
+// IsHealthy reports whether any configured reasoning route is available.
+// ToolsEnabled and HasCapacity continue to describe the coding executor.
+func (r *Router) IsHealthy(ctx context.Context) (bool, error) {
+	primary, err := r.agy.IsHealthy(ctx)
+	if primary && err == nil {
+		return true, nil
+	}
+	if r.claude == nil {
+		return false, err
+	}
+	secondary, secondErr := r.claude.IsHealthy(ctx)
+	if secondary && secondErr == nil {
+		return true, nil
+	}
+	return false, errors.Join(err, secondErr)
+}
 
 // HasCapacity forwards the primary provider's answer (only agy is limited by this machine's resources).
 func (r *Router) HasCapacity() bool {

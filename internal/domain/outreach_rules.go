@@ -91,19 +91,6 @@ var VerifiedFacts = map[FactRef]FactDetail{
 	},
 }
 
-// FactsForFocus returns the two primary FactRefs for the role focus.
-// - backend/SDE: ComputeHive and EchoTales
-// - AI/ML: EchoTales and Palni
-func FactsForFocus(focus string) []FactRef {
-	f := strings.ToLower(focus)
-	switch {
-	case strings.Contains(f, "ai") || strings.Contains(f, "ml") || strings.Contains(f, "machine learning") || strings.Contains(f, "data"):
-		return []FactRef{FactEchoTales, FactPalni}
-	default:
-		return []FactRef{FactComputeHive, FactEchoTales}
-	}
-}
-
 // DraftChannel identifies the destination channel.
 type DraftChannel string
 
@@ -266,6 +253,7 @@ var (
 	yearToken             = regexp.MustCompile(`^20[2-3]\d$`)
 	jobIdToken            = regexp.MustCompile(`(?i)\b(?:job id|job|req|id)\s*[:#]?\s*(\d+)`)
 	wordToken             = regexp.MustCompile(`[A-Za-z][A-Za-z0-9.'’+-]*`)
+	urlToken              = regexp.MustCompile(`https?://\S+`)
 	sentenceEnd           = regexp.MustCompile(`[.!?:;,\n]\s*$`)
 )
 
@@ -296,7 +284,7 @@ var commonWords = map[string]bool{
 	"opportunity": true, "opportunities": true, "express": true, "reaching": true, "regarding": true,
 	"acme": true, "razorpay": true, "nexusflow": true, "riya": true, "vikram": true, "siddharth": true,
 	"patel": true, "sharma": true, "priya": true, "ready": true, "posting": true, "link": true,
-	"backed": true,
+	"backed": true, "vitian": true,
 }
 
 // shortForms are abbreviations a message may use when the profile spells them out.
@@ -378,8 +366,8 @@ func CheckOutreach(c OutreachContact, ownerFacts string) []string {
 	if meetingAsk.MatchString(msg) {
 		problems = append(problems, "one-shot outreach must not ask for a call or meeting")
 	}
-	if strings.Count(msg, "?") > 1 {
-		problems = append(problems, fmt.Sprintf("more than one question mark (%d found): only one clear ask allowed", strings.Count(msg, "?")))
+	if q := strings.Count(urlToken.ReplaceAllString(msg, ""), "?"); q > 1 { // a link's "?usp=sharing" is not a question
+		problems = append(problems, fmt.Sprintf("more than one question mark (%d found): only one clear ask allowed", q))
 	}
 	if ungroundedCompliments.MatchString(msg) {
 		problems = append(problems, "ungrounded compliment not supported by data")
@@ -388,6 +376,8 @@ func CheckOutreach(c OutreachContact, ownerFacts string) []string {
 		problems = append(problems, "impersonal greeting ('dear sir/madam')")
 	}
 
+	// Links are checked by the owner when sending; their digits and letters are not claims.
+	msg = urlToken.ReplaceAllString(msg, "")
 	for _, w := range allCapsToken.FindAllString(msg, -1) {
 		if !allowedCaps[w] {
 			problems = append(problems, "all-caps word not allowed: \""+w+"\"")
@@ -516,24 +506,112 @@ func IsOutreachSendTask(t *Task) bool {
 	return strings.Contains(t.Goal, ManualSendMarker) || (strings.Contains(g, "word for word") && strings.Contains(g, "send this message to"))
 }
 
+// RolePosting is one open role the message can name, so the referrer need not hunt for it.
+type RolePosting struct{ Title, URL, ID string }
+
+// AlumniOpts are the optional verified inputs to an alumni message. Every field may be empty; an empty field
+// is left out, never guessed.
+type AlumniOpts struct {
+	GradYear  string       // "2028", from the owner profile
+	ResumeURL string       // a shareable link, since LinkedIn connection requests carry no file
+	Posting   *RolePosting // the role being applied for, when one is known
+}
+
+var mediaCompany = regexp.MustCompile(`(?i)\b(disney|warner|wbd|dolby|sony|netflix|prime video|audible|mx player|jiostar|jiohotstar|hotstar|pocket fm|pocket toons|kuku|pratilipi|dashtoon|toonsutra|crunchyroll|webtoon|naver|kakao|tapas|sharechat|moj|zee5?|glance|inmobi|verse|dailyhunt|ubisoft|rockstar|krafton|electronic arts|ea)\b`)
+
+// IsMediaCompany reports whether a company works in media or entertainment, where the EchoTales-led AI resume goes.
+func IsMediaCompany(company string) bool { return mediaCompany.MatchString(company) }
+
+// ResumeShareURLs are the owner's four current resumes as shareable links, by kind. LinkedIn carries no file, so the
+// message links one. The resume itself tells the projects; the message does not.
+var ResumeShareURLs = map[string]string{
+	"sde":          "https://drive.google.com/file/d/1PX9J1-1rmGn6Kzv3ykdC9fvLaaVleORO/view?usp=sharing",
+	"ai_echotales": "https://drive.google.com/file/d/1S-zEr3G4zvjUCWL8QbICJa3k_KR75O2b/view?usp=sharing",
+	"ai_general":   "https://drive.google.com/file/d/1gnSHifxiO2dZuUMzlOA98T6JHnFi0rDB/view?usp=sharing",
+	"backend":      "https://drive.google.com/file/d/1XToYpe0ROT3K82gsdvXrD4Pnc3Gmp8HS/view?usp=sharing",
+}
+
+// ResumeLinkFor picks the resume link for a role focus (RoleFocus) at a company: AI/ML at a media or entertainment
+// company gets the EchoTales-led resume, other AI/ML roles the general AI one.
+func ResumeLinkFor(focus, company string) string {
+	switch focus {
+	case "AI/ML":
+		if IsMediaCompany(company) {
+			return ResumeShareURLs["ai_echotales"]
+		}
+		return ResumeShareURLs["ai_general"]
+	case "backend":
+		return ResumeShareURLs["backend"]
+	default:
+		return ResumeShareURLs["sde"]
+	}
+}
+
+func (o AlumniOpts) who(acm bool) string {
+	s := "I'm Adhyan, a fellow VITian"
+	if o.GradYear != "" {
+		s += " (CSE, class of " + o.GradYear + ")"
+	}
+	if acm {
+		s += " and a senior core member of ACM VIT"
+	}
+	return s
+}
+
+func (o AlumniOpts) ask(company string) string {
+	if p := o.Posting; p != nil && p.Title != "" {
+		ref := p.URL
+		if ref == "" && p.ID != "" {
+			ref = "job ID " + p.ID
+		}
+		if ref != "" {
+			return fmt.Sprintf("I'm applying for the %s role at %s (%s). Would you consider referring me, or pointing me to the right person?", p.Title, company, ref)
+		}
+	}
+	return fmt.Sprintf("Would you be open to referring me for a summer internship or a remote internship at %s, or pointing me to the right person?", company)
+}
+
 // AlumniMessageFor is the owner's short, polite note to one VIT alum. ACM is mentioned only to an ACM VIT alum.
 func AlumniMessageFor(firstName, company string, acm bool) string {
-	who := "I'm Adhyan, a pre-final-year CSE student at VIT"
-	if acm {
-		who += " and a senior core member of ACM VIT"
-	}
-	who += fmt.Sprintf(". I saw you're at %s and I'm looking for a Summer 2027 SDE internship", company)
+	return AlumniMessageWith(firstName, company, acm, AlumniOpts{})
+}
 
-	dp := DraftParts{
+// AlumniMessageWith is the LinkedIn DM (at most 100 words): fellow VITian, one ask naming the role when known, and
+// the resume link. It names no project: the resume carries them.
+func AlumniMessageWith(firstName, company string, acm bool, o AlumniOpts) string {
+	offer := "My resume is attached and I can provide anything the referral form needs."
+	if o.ResumeURL != "" {
+		offer = "I can provide anything the referral form needs. Resume: " + o.ResumeURL
+	}
+	return DraftParts{
 		Channel:  ChannelLinkedInDM,
 		Greeting: fmt.Sprintf("Hi %s, hope you're doing well!", firstName),
-		Who:      who,
-		Ask:      fmt.Sprintf("Would you be open to referring me for engineering internship roles at %s, or pointing me to the right person?", company),
-		Done:     []FactRef{FactComputeHive, FactPalni},
-		Offer:    "My resume is attached and I can provide anything the referral form needs.",
+		Who:      o.who(acm),
+		Ask:      o.ask(company),
+		Offer:    offer,
 		Close:    "Thanks so much, no worries if not possible! Best, Adhyan",
+	}.Render()
+}
+
+// AlumniNoteFor is the LinkedIn connection note, at most 300 characters. The resume link is dropped if the note
+// would not fit with it.
+func AlumniNoteFor(firstName, company string, acm bool, o AlumniOpts) string {
+	for _, withResume := range []bool{true, false} {
+		dp := DraftParts{
+			Channel:  ChannelLinkedInNote,
+			Greeting: fmt.Sprintf("Hi %s,", firstName),
+			Who:      o.who(acm) + ".",
+			Ask:      o.ask(company),
+			Close:    "Thanks!",
+		}
+		if withResume && o.ResumeURL != "" {
+			dp.Offer = "Resume: " + o.ResumeURL
+		}
+		if n := dp.Render(); utf8.RuneCountInString(n) <= MaxLinkedInNoteRunes {
+			return n
+		}
 	}
-	return dp.Render()
+	return ""
 }
 
 // IsOutreachTask reports whether a task proposes messages to people (a referral search or the alumni batch):

@@ -3,6 +3,7 @@ package claudecli
 import (
 	"encoding/json"
 	"os"
+	"strconv"
 	"strings"
 )
 
@@ -28,11 +29,11 @@ func MCPFromEnv() *MCP {
 const mcpServerName = "griffin"
 
 // config is the --mcp-config JSON for one task.
-func (m *MCP) config(taskID string) []byte {
+func (m *MCP) config(taskID string, generation int64) []byte {
 	b, _ := json.Marshal(map[string]any{"mcpServers": map[string]any{mcpServerName: map[string]any{
 		"command": m.Binary,
 		"args":    []string{},
-		"env":     map[string]string{"GRIFFIN_API_URL": m.APIURL, "GRIFFIN_HOST_TOKEN": m.HostToken, "GRIFFIN_TASK_ID": taskID},
+		"env":     map[string]string{"GRIFFIN_API_URL": m.APIURL, "GRIFFIN_HOST_TOKEN": m.HostToken, "GRIFFIN_TASK_ID": taskID, "GRIFFIN_CLAIM_GENERATION": strconv.FormatInt(generation, 10)},
 	}}})
 	return b
 }

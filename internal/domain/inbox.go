@@ -61,21 +61,6 @@ type AssessmentRecord struct {
 	UpdatedAt      time.Time        `json:"updated_at"`
 }
 
-// OAuthCredential holds access and refresh credentials for an external provider.
-type OAuthCredential struct {
-	ID           uuid.UUID  `json:"id"`
-	UserID       uuid.UUID  `json:"user_id"`
-	Provider     string     `json:"provider"` // google, linkedin
-	Email        string     `json:"email"`
-	AccessToken  string     `json:"-"`
-	RefreshToken string     `json:"-"`
-	TokenType    string     `json:"token_type"`
-	ExpiresAt    *time.Time `json:"expires_at,omitempty"`
-	Scope        string     `json:"scope"`
-	CreatedAt    time.Time  `json:"created_at"`
-	UpdatedAt    time.Time  `json:"updated_at"`
-}
-
 // SyncState tracks incremental synchronization markers (e.g. Gmail historyId).
 type SyncState struct {
 	UserID        uuid.UUID `json:"user_id"`

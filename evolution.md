@@ -262,7 +262,7 @@ Phase 4 grounded Griffin's document and artifact storage in enterprise cloud obj
   - **From**: WhatsApp and Instagram hands, a Markdown list as the "tracker", approvals that could only be accepted or rejected, objectives that always ran at once.
   - **To**: a general browser hand, a database-backed outreach engine with limits and reply tracking, editable approvals, and a discuss-then-go-ahead conversation.
 - **What surfaced while building it**: (1) the phone never registered as a device, so "Devices shows only my laptop" was a missing feature, not a bug; (2) the ringer flipping was our own volume muting on every listen restart; (3) the approval page never showed the draft; (4) a model deciding what is "irreversible" is not enough against a hostile page, so the code decides too; (5) an approval must bind to the whole recorded script and the page must still match at replay.
-- **Honest status**: the phone-side device-use hand and the Gmail/LinkedIn behaviour are unverified; see `docs/ROADMAP.md`.
+- At this stage the phone-side device-use hand and Gmail/LinkedIn behavior still needed live validation.
 
 ---
 
@@ -314,3 +314,15 @@ Phase 4 grounded Griffin's document and artifact storage in enterprise cloud obj
   - Ollama `local_llm` tier with schema validation and `task_usage` telemetry + Engines dashboard card.
 
 
+
+## 2026-12-09 — Pipeline audit
+
+Production task outputs exposed stale listing data, completed runs with missing sources, and a separate failure on the built-in brief path that surfaced archived tasks. The repository now omits archived task activity from summaries. The [audit](docs/pipeline-audit.md) records the production evidence and Bedrock estimate.
+
+### December 9, 2026 — Local claim accounting and first outcome pilots
+
+A read-only inventory at 17:29 UTC found 537 tasks and 146 attempts. Of those attempts, 113 still had running status on terminal tasks. A second inventory at 18:00 UTC also found 113. The exact-row fingerprint allows the repair to reject a changed review set. A populated synthetic migration-27 database exercises the upgrade and repair separately.
+
+The checkout now binds upgraded host and in-process worker claims to attempt rows, registers deterministic tools without Gemini credentials, and records a waiting reason for due inline agent jobs when their provider is unavailable. Android can report a Spotify launch intent. The scheduler can collect morning brief evidence under a separate shadow occurrence key. The production database, device receipt, seven real mornings and delivery cutover remain release gates.
+
+After approval for an encrypted local backup, the production dump restored into isolated local PostgreSQL. A fresh production report and the restored report matched through all 27 migration checksums and the exact repair candidate fingerprint. The candidate set had grown from 113 to 114, demonstrating why the repair must be bound to a fresh review rather than a remembered count. Migrations 28–32 then applied to populated staging, and the guarded repair recorded 114 unknown outcomes without inventing provider, usage or completion times. Local PostgreSQL lacked Supabase Vault, so the rehearsal omitted that extension and its data while the encrypted full backup retained it. The decrypted staging cluster and WAL were removed after verification. Production remains at migration 27 until the owner reviews the current affected rows and approves a production change window.

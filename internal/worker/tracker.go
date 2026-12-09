@@ -44,18 +44,10 @@ func (w *Worker) withTrackerList(ctx context.Context, task *domain.Task) *domain
 	return task
 }
 
-// saveTracker writes the list a finished task handed back.
-func (w *Worker) saveTracker(ctx context.Context, task *domain.Task, res *ExecutionResult) {
-	body, ext, _, _, ok := resultFile(res)
-	if t := w.trackers(); t != nil && ok && ext == "md" {
-		t.Save(ctx, task, string(body))
-	}
-}
-
 // holdApplicationDraft hands a finished application draft to the owner's Approvals page (see the engine).
-func (w *Worker) holdApplicationDraft(ctx context.Context, task *domain.Task, res *ExecutionResult) bool {
+func (w *Worker) holdApplicationDraft(ctx context.Context, task *domain.Task, res *ExecutionResult) (bool, error) {
 	if res == nil {
-		return false
+		return false, nil
 	}
 	out := res.Output
 	if t := chatResponseText(res); t != "" {

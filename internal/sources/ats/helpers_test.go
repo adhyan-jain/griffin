@@ -83,5 +83,3 @@ func serve(w http.ResponseWriter, body []byte) {
 }
 
 func fail(w http.ResponseWriter, code int) { http.Error(w, "no", code) }
-
-func day(y int, m time.Month, d int) time.Time { return time.Date(y, m, d, 0, 0, 0, 0, time.UTC) }

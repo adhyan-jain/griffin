@@ -2,6 +2,8 @@ package service
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"log/slog"
 	"strings"
 	"sync"
@@ -26,7 +28,10 @@ type BriefPhaseSources interface {
 
 // Briefer builds the morning brief and evening debrief and pushes them in each enrolled owner's time zone.
 type Briefer struct {
-	Sources     BriefSources
+	Sources BriefSources
+	Shadow  interface {
+		MorningSnapshot(context.Context, uuid.UUID, time.Time) (domain.MorningSnapshot, error)
+	}
 	Coach       *DsaCoach // today's DSA problems and the owner's time zone
 	Sender      notify.Sender
 	Watchdog    *OutreachWatchdog
@@ -104,7 +109,7 @@ func (b *Briefer) Tick(ctx context.Context) {
 			}
 		}
 
-		if b.Sender == nil {
+		if b.Sender == nil && b.Shadow == nil {
 			continue
 		}
 
@@ -115,6 +120,14 @@ func (b *Briefer) Tick(ctx context.Context) {
 		loc := b.Coach.location(s)
 		local := b.now().In(loc)
 
+		if b.Shadow != nil && b.Ops != nil && local.Hour() >= mHour && local.Hour() < eHour {
+			if err := b.recordMorningShadow(ctx, u, local); err != nil {
+				b.log().Warn("morning shadow failed", "user_id", u, "error", err)
+			}
+		}
+		if b.Sender == nil {
+			continue
+		}
 		// 1. Morning Brief dispatch
 		if local.Hour() >= mHour && local.Hour() < eHour {
 			b.dispatchOnce(ctx, u, "brief_morning", local, func() error {
@@ -137,6 +150,25 @@ func (b *Briefer) Tick(ctx context.Context) {
 			})
 		}
 	}
+}
+
+// recordMorningShadow records a read-only composition under a distinct occurrence key.
+// It has no sender and cannot take over delivery of the owner's existing brief.
+func (b *Briefer) recordMorningShadow(ctx context.Context, user uuid.UUID, local time.Time) error {
+	const kind = "brief_morning_shadow"
+	op, err := b.Ops.Claim(ctx, user, kind, local.Format("2006-01-02"), 2*time.Minute, 5)
+	if err != nil || op == nil {
+		return err
+	}
+	snapshot, err := b.Shadow.MorningSnapshot(ctx, user, local)
+	if err != nil {
+		return errors.Join(err, b.Ops.Fail(ctx, user, kind, op, 5, err, 10*time.Minute))
+	}
+	result, err := json.Marshal(snapshot)
+	if err != nil {
+		return err
+	}
+	return b.Ops.CompleteWithResult(ctx, user, kind, op, result)
 }
 
 // dispatchOnce runs send at most once per (user, kind, local day). With a durable ledger the claim

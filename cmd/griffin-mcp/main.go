@@ -52,7 +52,10 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 	isWorker := strings.TrimSpace(os.Getenv("GRIFFIN_WORKER_KEY")) != "" && strings.TrimSpace(os.Getenv("GRIFFIN_HOST_TOKEN")) == ""
-	if err := newServer(api, tok, task, isWorker).serve(ctx, os.Stdin, os.Stdout); err != nil {
+	server := newServer(api, tok, task, isWorker)
+	server.workerID = os.Getenv("GRIFFIN_TASK_WORKER_ID")
+	server.generation = os.Getenv("GRIFFIN_CLAIM_GENERATION")
+	if err := server.serve(ctx, os.Stdin, os.Stdout); err != nil {
 		fmt.Fprintln(os.Stderr, "griffin-mcp:", err)
 		os.Exit(1)
 	}

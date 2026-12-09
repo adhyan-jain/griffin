@@ -2,16 +2,20 @@ package tests
 
 import (
 	"context"
-	"fmt"
 	"io/fs"
+	"net/url"
 	"os"
+	"os/exec"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/stretchr/testify/require"
 
 	"github.com/griffin/core/internal/database"
 	"github.com/griffin/core/migrations"
@@ -53,8 +57,10 @@ func newScratchDB(t *testing.T) *database.DB {
 		_, _ = a.Exec(c2, "DROP DATABASE IF EXISTS "+name+" WITH (FORCE)")
 	})
 
-	url := fmt.Sprintf("postgres://%s:%s@%s:%d/%s?sslmode=disable", cfg.User, cfg.Password, cfg.Host, cfg.Port, name)
-	db, err := database.Connect(ctx, url)
+	scratchURL, err := url.Parse(base)
+	require.NoError(t, err)
+	scratchURL.Path = "/" + name
+	db, err := database.Connect(ctx, scratchURL.String())
 	if err != nil {
 		t.Fatalf("connect scratch: %v", err)
 	}
@@ -298,4 +304,80 @@ func TestMigrations_000028_000029_UpDownUp(t *testing.T) {
 	if n != 0 {
 		t.Fatalf("%d public tables lack ENABLE+FORCE row level security after up-down-up", n)
 	}
+}
+
+// Exercise the upgrade on populated v27 tables, including the event INSERT still
+// issued by v27 binaries. Only generated data goes into the rehearsal database.
+func TestPopulatedV27Upgrade(t *testing.T) {
+	db := newScratchDB(t)
+	ctx := context.Background()
+	before, after := fstest.MapFS{}, fstest.MapFS{}
+	files, err := fs.Glob(migrations.FS, "*.up.sql")
+	require.NoError(t, err)
+	for _, name := range append(files, "local/auth_shim.sql") {
+		b, err := fs.ReadFile(migrations.FS, name)
+		require.NoError(t, err)
+		if name < "000030" || strings.HasPrefix(name, "local/") {
+			after[name] = &fstest.MapFile{Data: b}
+		}
+		if name < "000028" || strings.HasPrefix(name, "local/") {
+			before[name] = after[name]
+		}
+	}
+	done, err := database.Migrate(ctx, db, before, database.MigrateOptions{LocalAuthShim: true})
+	require.NoError(t, err)
+	require.Len(t, done, 27)
+	owner := CreateTestUser(t, db, "rehearsal@example.test")
+	_, err = db.Pool.Exec(ctx, `INSERT INTO tasks(user_id,title,goal,status)
+        SELECT $1,'synthetic '||i,'fixture',CASE WHEN i<=505 THEN 'COMPLETED'::task_status
+        WHEN i<=512 THEN 'QUEUED' WHEN i<=519 THEN 'AWAITING_APPROVAL' WHEN i<=526 THEN 'FAILED' ELSE 'CANCELLED' END
+        FROM generate_series(1,537) i`, owner)
+	require.NoError(t, err)
+	_, err = db.Pool.Exec(ctx, `INSERT INTO task_events(task_id,event_type,message) SELECT id,'LOG','fixture' FROM tasks;
+        INSERT INTO task_attempts(task_id,worker_id,status) SELECT id,'fixture','RUNNING' FROM tasks WHERE status='COMPLETED' LIMIT 113`)
+	require.NoError(t, err)
+	_, err = db.Pool.Exec(ctx, `INSERT INTO schedules(user_id,name,cron_expression,next_run_at,is_paused)
+        SELECT $1,'fixture '||i,'0 8 * * *',now(),i>3 FROM generate_series(1,15) i`, owner)
+	require.NoError(t, err)
+	done, err = database.Migrate(ctx, db, after, database.MigrateOptions{})
+	require.NoError(t, err)
+	require.Len(t, done, 2)
+	require.NoError(t, database.CheckSchema(ctx, db, before))
+	_, err = db.Pool.Exec(ctx, `INSERT INTO task_events(task_id,event_type,message) SELECT id,'LOG','legacy writer' FROM tasks LIMIT 1`)
+	require.NoError(t, err)
+	require.Equal(t, 538, count(t, db, `SELECT count(*) FROM task_events e JOIN tasks t ON t.id=e.task_id WHERE e.user_id=t.user_id AND e.seq IS NOT NULL`))
+	require.Equal(t, 12, count(t, db, `SELECT count(*) FROM schedules WHERE is_paused`))
+	require.Equal(t, 3, count(t, db, `SELECT count(*) FROM schedules WHERE NOT is_paused`))
+	require.Equal(t, 113, count(t, db, `SELECT count(*) FROM task_attempts WHERE status='RUNNING' AND usage IS NULL`))
+	t.Run("historical repair requires the exact inventory", func(t *testing.T) {
+		bin, err := exec.LookPath("psql")
+		if err != nil {
+			t.Skip("psql required for maintenance script rehearsal")
+		}
+		cfg := db.Pool.Config().ConnConfig
+		run := func(args ...string) (string, error) {
+			cmd := exec.CommandContext(ctx, bin, append([]string{"-X", "-qAt", "--no-password"}, args...)...)
+			cmd.Env = append(os.Environ(), "PGHOST="+cfg.Host, "PGPORT="+strconv.Itoa(int(cfg.Port)), "PGUSER="+cfg.User, "PGDATABASE="+cfg.Database, "PGPASSWORD="+cfg.Password)
+			data, err := cmd.CombinedOutput()
+			return string(data), err
+		}
+		report, err := run("-f", "../infra/ops/outcome-baseline.sql")
+		require.NoError(t, err)
+		fields := strings.Fields(report)
+		fingerprint := fields[len(fields)-1]
+		require.Len(t, fingerprint, 64)
+		repair := func(digest string) (string, error) {
+			return run("-v", "approved_fingerprint="+digest, "-f", "../infra/ops/reconcile-stale-attempts.sql")
+		}
+		_, err = repair(strings.Repeat("0", 64))
+		require.Error(t, err)
+		require.Equal(t, 113, count(t, db, "SELECT count(*) FROM task_attempts WHERE status='RUNNING'"))
+		output, err := repair(fingerprint)
+		require.NoError(t, err, output)
+		require.Equal(t, 113, count(t, db, "SELECT count(*) FROM task_attempts WHERE status='UNKNOWN' AND usage IS NULL AND completed_at IS NULL"))
+		require.Equal(t, 113, count(t, db, "SELECT count(*) FROM task_events WHERE event_type='ATTEMPT_RECONCILED' AND metadata->>'previous_status'='RUNNING'"))
+		_, err = repair(fingerprint)
+		require.Error(t, err)
+	})
+
 }

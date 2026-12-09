@@ -113,6 +113,12 @@ func TestOperationClaimLeaseAndCursor(t *testing.T) {
 	require.NotNil(t, reclaimed, "an expired lease can be taken over")
 	assert.Equal(t, 2, reclaimed.Attempts)
 
+	require.Error(t, ops.Complete(ctx, u, "x", op))
+	require.Error(t, ops.Fail(ctx, u, "x", op, 3, errors.New("stale"), 0))
+	require.Error(t, ops.Complete(ctx, u, "other_operation", reclaimed))
+	var cursors int
+	require.NoError(t, env.DB.Pool.QueryRow(ctx, "SELECT count(*) FROM operation_cursors WHERE user_id=$1", u).Scan(&cursors))
+	require.Zero(t, cursors)
 	require.NoError(t, ops.Complete(ctx, u, "x", reclaimed))
 	done, err := ops.Claim(ctx, u, "x", "k1", time.Minute, 3)
 	require.NoError(t, err)
@@ -188,4 +194,37 @@ func TestSchedulerTickDrivesProactiveOpsWithoutWorker(t *testing.T) {
 	defer push.mu.Unlock()
 	assert.Len(t, push.msgs, 1, "replayed ticks must not duplicate the brief")
 	assert.EqualValues(t, 3, atomic.LoadInt32(&other))
+}
+
+func TestShadowMorningUsesCanonicalRecordsWithoutDelivery(t *testing.T) {
+	env := SetupTestEnv(t)
+	defer env.Teardown()
+	ctx := context.Background()
+	user := CreateTestUser(t, env.DB, "shadow@example.com")
+	loc, err := time.LoadLocation("Asia/Kolkata")
+	require.NoError(t, err)
+	clock := time.Date(2026, 12, 9, 8, 1, 0, 0, loc)
+	dsa := repository.NewDsaRepository(env.DB.Pool)
+	_, err = dsa.Settings(ctx, user)
+	require.NoError(t, err)
+	_, err = env.DB.Pool.Exec(ctx, `INSERT INTO tasks(user_id,title,goal,status,priority)
+        VALUES($1,'morning priority fixture','fictional priority from task output','COMPLETED','NORMAL_P2')`, user)
+	require.NoError(t, err)
+	reports := repository.NewReportRepository(env.DB.Pool)
+	b := &service.Briefer{Sources: reports, Shadow: reports, Coach: &service.DsaCoach{Store: dsa},
+		Ops: repository.NewOperationRepository(env.DB.Pool), Now: func() time.Time { return clock }}
+	for i := 0; i < 7; i++ {
+		b.Tick(ctx)
+		b.Tick(ctx)
+		clock = clock.AddDate(0, 0, 1)
+	}
+	var count int
+	err = env.DB.Pool.QueryRow(ctx, `SELECT count(*) FROM scheduled_operations WHERE user_id=$1
+        AND op_type='brief_morning_shadow' AND status='succeeded' AND result->>'outcome'='partial'
+        AND jsonb_array_length(result->'sections')=6 AND result::text NOT LIKE '%fictional priority%'
+        AND result->'sections' @> '[{"name":"approvals","state":"confirmed_empty"},{"name":"priorities","state":"unavailable"}]'`, user).Scan(&count)
+	require.NoError(t, err)
+	require.Equal(t, 7, count)
+	require.NoError(t, env.DB.Pool.QueryRow(ctx, "SELECT count(*) FROM scheduled_operations WHERE user_id=$1 AND op_type='brief_morning'", user).Scan(&count))
+	require.Zero(t, count)
 }

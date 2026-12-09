@@ -123,7 +123,7 @@ func (w *TrackerLists) AlumniDMBatch(ctx context.Context, task *domain.Task) (st
 			return "The do-not-contact list could not be read, so nobody was proposed. It will be tried again.", true
 		}
 	}
-	ps := domain.AlumniDMProposalsExcluding(text, 8, skip)
+	ps := domain.AlumniDMProposalsExcluding(text, domain.AlumniBatchSize, skip)
 	if len(ps) == 0 {
 		return "Everyone on the Alumni list with a LinkedIn link has been contacted. Nothing to propose today.", true
 	}

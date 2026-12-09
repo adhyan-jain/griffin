@@ -100,3 +100,34 @@ func TestMorningBriefOnRealPostgres(t *testing.T) {
 	br.Tick(ctx)
 	assert.Len(t, push.msgs, 2)
 }
+
+func TestBriefIgnoresArchivedTaskActivity(t *testing.T) {
+	env := SetupTestEnv(t)
+	defer env.Teardown()
+	ctx := context.Background()
+	user := CreateTestUser(t, env.DB, "brief-archive@example.com")
+	now := time.Date(2026, 12, 9, 21, 0, 0, 0, time.UTC)
+	for _, status := range []string{"FAILED", "COMPLETED"} {
+		for _, archived := range []bool{true, false} {
+			title := "Visible " + status
+			var archivedAt *time.Time
+			if archived {
+				title = "Hidden " + status
+				archivedAt = &now
+			}
+			_, err := env.DB.Pool.Exec(ctx, `INSERT INTO tasks (user_id, title, goal, status, completed_at, archived_at)
+				VALUES ($1, $2, 'one-time work', $3, $4, $5)`, user, title, status, now.Add(-time.Hour), archivedAt)
+			require.NoError(t, err)
+		}
+	}
+	briefer := &service.Briefer{Sources: repository.NewReportRepository(env.DB.Pool), Now: func() time.Time { return now }}
+	morning, err := briefer.BuildPhase(ctx, user, domain.BriefPhaseMorning)
+	require.NoError(t, err)
+	assert.Contains(t, morning.Text, "Visible FAILED")
+	assert.NotContains(t, morning.Text, "Hidden FAILED")
+	evening, err := briefer.BuildPhase(ctx, user, domain.BriefPhaseEvening)
+	require.NoError(t, err)
+	assert.Contains(t, evening.Text, "Visible COMPLETED")
+	assert.Contains(t, evening.Text, "Visible FAILED")
+	assert.NotContains(t, evening.Text, "Hidden")
+}

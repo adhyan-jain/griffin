@@ -31,11 +31,6 @@ func NewTriage() (*Triage, error) {
 	return &Triage{model: m}, nil
 }
 
-// NewTriageWithModel creates a Triage classifier with a specific model.
-func NewTriageWithModel(m *Model) *Triage {
-	return &Triage{model: m}
-}
-
 var (
 	// urlRegex finds web URLs
 	urlRegex = regexp.MustCompile(`https?://[^\s<>"]+`)

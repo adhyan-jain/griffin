@@ -171,7 +171,13 @@ func TestRemoteRolesTiedToAnotherCountryDoNotCount(t *testing.T) {
 }
 
 func TestOneBrokenSiteDoesNotStopTheOthers(t *testing.T) {
-	unstop, _ := os.ReadFile("testdata/unstop.json")
+	unstop := []byte(`{"data":{"data":[{
+		"title":"Software Engineering Intern",
+		"seo_url":"https://unstop.com/internships/example-123",
+		"organisation":{"name":"Example"},
+		"regn_open":1,
+		"status":"LIVE"
+	}]}}`)
 	posts, problems := Read(context.Background(), func(_ context.Context, u string) ([]byte, error) {
 		if strings.Contains(u, "unstop.com") {
 			return unstop, nil

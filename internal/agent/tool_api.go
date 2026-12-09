@@ -134,7 +134,7 @@ func (a *Agent) RunTool(ctx context.Context, task *domain.Task, name string, arg
 // CompleteJJTurn validates the output of a completed JJ turn against evidence recorded during tool calls,
 // drops unsupported statements, appends the assistant turn to the conversation, and returns the grounded
 // output payload with actions.
-func (a *Agent) CompleteJJTurn(ctx context.Context, task *domain.Task, rawOutput json.RawMessage) (json.RawMessage, error) {
+func (a *Agent) PrepareJJTurn(ctx context.Context, task *domain.Task, rawOutput json.RawMessage) (json.RawMessage, func(context.Context) error, error) {
 	var p struct {
 		Kind           string `json:"kind"`
 		ConversationID string `json:"conversation_id"`
@@ -159,7 +159,7 @@ func (a *Agent) CompleteJJTurn(ctx context.Context, task *domain.Task, rawOutput
 
 	conv, err := a.Store.GetConversation(ctx, task.UserID, convID)
 	if err != nil {
-		a.log().Warn("CompleteJJTurn: could not load conversation", "task_id", task.ID, "error", err)
+		return nil, nil, err
 	}
 
 	var actions []Action
@@ -168,8 +168,7 @@ func (a *Agent) CompleteJJTurn(ctx context.Context, task *domain.Task, rawOutput
 		if st := conv.WorkingSet.TaskTurns[task.ID.String()]; st != nil {
 			actions = st.Actions
 			evidence = st.Evidence
-			delete(conv.WorkingSet.TaskTurns, task.ID.String())
-			_ = a.Store.SaveConversation(context.WithoutCancel(ctx), conv)
+
 		}
 	}
 
@@ -191,10 +190,6 @@ func (a *Agent) CompleteJJTurn(ctx context.Context, task *domain.Task, rawOutput
 		Text:           reply,
 		Actions:        actions,
 	}
-	if err := a.Store.AppendTurn(ctx, turn); err != nil {
-		a.log().Error("CompleteJJTurn: failed to append turn", "task_id", task.ID, "error", err)
-	}
-
 	// 3. Set output_payload = {"response": <checked text>, "actions": [...]}
 	actionViews := make([]ActionView, len(actions))
 	for i, act := range actions {
@@ -204,7 +199,17 @@ func (a *Agent) CompleteJJTurn(ctx context.Context, task *domain.Task, rawOutput
 		"response": reply,
 		"actions":  actionViews,
 	})
-	return result, nil
+	publish := func(ctx context.Context) error {
+		if err := a.Store.AppendTurn(ctx, turn); err != nil {
+			return err
+		}
+		if conv != nil && conv.WorkingSet.TaskTurns[task.ID.String()] != nil {
+			delete(conv.WorkingSet.TaskTurns, task.ID.String())
+			return a.Store.SaveConversation(ctx, conv)
+		}
+		return nil
+	}
+	return result, publish, nil
 }
 
 // FailJJTurn handles failure (agy error, timeout, or lease expiry) by running the Gemini fallback:

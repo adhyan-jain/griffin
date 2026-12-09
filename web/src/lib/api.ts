@@ -152,6 +152,9 @@ export interface Task {
   leased_by?: string | null;
   retry_count: number;
   max_retries: number;
+  outcome?: "verified" | "confirmed_empty" | "partial" | "blocked" | "failed" | "externally_unknown" | null;
+  waiting_reason?: string | null;
+  deadline_at?: string | null;
   failure_reason?: string | null;
   scheduled_for?: string | null;
   started_at?: string | null;

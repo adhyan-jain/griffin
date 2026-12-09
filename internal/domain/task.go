@@ -83,6 +83,11 @@ func ValidatePriority(p TaskPriority) error {
 
 // Task represents a persistent unit of work managed by Griffin.
 type Task struct {
+	DeadlineAt        *time.Time      `json:"deadline_at,omitempty"`
+	Outcome           *string         `json:"outcome,omitempty"`
+	WaitingReason     *string         `json:"waiting_reason,omitempty"`
+	ClaimGeneration   int64           `json:"claim_generation,omitempty"`
+	ActiveAttemptID   *uuid.UUID      `json:"active_attempt_id,omitempty"`
 	ID                uuid.UUID       `json:"id"`
 	UserID            uuid.UUID       `json:"user_id"`
 	WorkspaceID       *uuid.UUID      `json:"workspace_id,omitempty"`

@@ -96,7 +96,7 @@ func TrackerPrompt(trackerType, current string, today time.Time) string {
 		b.WriteString("\n" + InternshipSources)
 		b.WriteString("\nRules for adding a listing to this list: (1) Its Application Link must be the real posting. Open that link and confirm the role is on the page and still open before adding the row; if the link shows no such role, is closed, or you have no posting link, do not add the row. (2) Only roles the owner would take: software engineering (SDE), backend, full-stack, distributed systems or infrastructure, and AI of any sort (ML, LLM, agents, applied AI, AI infrastructure). Never add tester or QA, support, sales, marketing, analyst, design, IT or non-engineering roles. Match them to the owner's resume: Go and distributed backends, LLM agents and retrieval, full-stack web, databases.\n")
 	}
-	b.WriteString("\nIf this task adds to, edits, marks or removes rows in the list, end your answer with a section headed \"" + TrackerSection + "\" holding the COMPLETE updated markdown table: every row that should remain, with the same columns. Do not drop a row unless this task asks for it. If the task does not change the list, leave that section out.")
+	b.WriteString("\nFor a proposed change, end your answer with a section headed \"" + TrackerSection + "\" holding the COMPLETE updated markdown table: every row that should remain, with the same columns. Do not drop a row unless this task asks for it. If the task does not change the list, leave that section out.")
 	return b.String()
 }
 
@@ -504,7 +504,7 @@ func alumniPrompt(current string, today time.Time) string {
 	for _, n := range names {
 		b.WriteString("- " + n + "\n")
 	}
-	b.WriteString("\nEnd your answer with a section headed \"" + TrackerSection + "\" holding a markdown table of ONLY the new people you found today, with the columns " + strings.ReplaceAll(strings.Split(AlumniHeader, "\n")[0], "|", " ") + ". Griffin adds them to the list.")
+	b.WriteString("\nEnd your answer with a section headed \"" + TrackerSection + "\" holding a markdown table of ONLY the new people you found today, with the columns " + strings.ReplaceAll(strings.Split(AlumniHeader, "\n")[0], "|", " ") + ". The owner can review the proposed rows.")
 	return b.String()
 }
 

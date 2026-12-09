@@ -241,6 +241,12 @@ export default function TaskDetailPage({ params }: { params: Promise<{ id: strin
         <h2 className="text-xs font-medium text-muted-foreground">Now</h2>
         <p className="mt-1 text-base font-medium">{now.stage}</p>
         <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-2 text-sm">
+          {task.deadline_at && !isDone(task.status) && (
+            <div>
+              <dt className="text-xs text-muted-foreground">Expires</dt>
+              <dd><time dateTime={task.deadline_at}>{new Date(task.deadline_at).toLocaleTimeString()}</time></dd>
+            </div>
+          )}
           <div>
             <dt className="text-xs text-muted-foreground">Last activity</dt>
             <dd>{timeAgo(now.lastActivityAt)}</dd>

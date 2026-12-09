@@ -115,8 +115,7 @@ func (h *SystemHandler) GetStatus(w http.ResponseWriter, r *http.Request) {
 	var mu sync.Mutex
 	comps := map[string]ComponentStatus{
 		"api": {State: StateOK, Evidence: "this API process answered the request", ObservedAt: stamp(now)},
-		// TODO(system_heartbeats): once docs/proposed/000005_system_heartbeats.sql is applied and the
-		// scheduler tick handler records a heartbeat, read it here and derive state from its age.
+		// TODO(system_heartbeats): persist scheduler heartbeats and derive state from their age.
 		"scheduler": unknownStatus(schedulerNoEvidenceLabel),
 	}
 	set := func(name string, c ComponentStatus) {
@@ -314,7 +313,7 @@ func (h *SystemHandler) probeProvider(parent context.Context) ComponentStatus {
 // DeriveProvider derives AI provider health from the outcomes of recent finished attempts (newest first).
 func DeriveProvider(atts []ProviderAttempt) ComponentStatus {
 	if len(atts) == 0 {
-		return unknownStatus("no finished attempts recorded for your tasks")
+		return unknownStatus("no finished attempts with an identified provider")
 	}
 	latest := atts[0]
 	at := stamp(latest.EndedAt)

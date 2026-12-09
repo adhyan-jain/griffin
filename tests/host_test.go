@@ -5,9 +5,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -21,6 +23,7 @@ import (
 )
 
 type hostEnv struct {
+	generations map[string]int64
 	*TestEnv
 	ts       *httptest.Server
 	hostRepo repository.HostRepository
@@ -58,7 +61,7 @@ func setupHostEnv(t *testing.T) *hostEnv {
 
 	email := "host_owner@example.com"
 	userID := CreateTestUser(t, env.DB, email)
-	return &hostEnv{TestEnv: env, ts: ts, hostRepo: hostRepo, userID: userID, auth: GenerateTestJWT(userID, email)}
+	return &hostEnv{generations: map[string]int64{}, TestEnv: env, ts: ts, hostRepo: hostRepo, userID: userID, auth: GenerateTestJWT(userID, email)}
 }
 
 func (e *hostEnv) do(t *testing.T, method, path, authHeader string, body any) (int, map[string]any) {
@@ -69,6 +72,11 @@ func (e *hostEnv) do(t *testing.T, method, path, authHeader string, body any) (i
 		rd = bytes.NewReader(b)
 	}
 	req, _ := http.NewRequest(method, e.ts.URL+path, rd)
+	req.Header.Set(domain.HostProtocolHeader, "2")
+	parts := strings.Split(path, "/")
+	if len(parts) > 6 && parts[4] == "tasks" {
+		req.Header.Set(domain.ClaimGenerationHeader, fmt.Sprint(e.generations[authHeader+parts[5]]))
+	}
 	req.Header.Set("Content-Type", "application/json")
 	if authHeader != "" {
 		req.Header.Set("Authorization", authHeader)
@@ -81,6 +89,13 @@ func (e *hostEnv) do(t *testing.T, method, path, authHeader string, body any) (i
 	raw, _ := io.ReadAll(resp.Body)
 	var out map[string]any
 	_ = json.Unmarshal(raw, &out)
+	if path == "/api/v1/host/claim" && resp.StatusCode == 200 {
+		if task, ok := unwrap(out)["task"].(map[string]any); ok {
+			id, _ := task["id"].(string)
+			g, _ := task["claim_generation"].(float64)
+			e.generations[authHeader+id] = int64(g)
+		}
+	}
 	return resp.StatusCode, out
 }
 
@@ -590,4 +605,164 @@ func newServerWithHostsFlag(t *testing.T, e *hostEnv, enabled bool) *httptest.Se
 		HostRepo: e.hostRepo, PolicyRepo: repository.NewPostgresPolicyRepository(e.DB.Pool),
 	})
 	return httptest.NewServer(server.Handler())
+}
+
+// Code-owned routines finish inside the claim request. They never call the
+// host completion HTTP endpoint, so the database transition must close the attempt.
+func TestHostAttemptFollowsCommittedTransition(t *testing.T) {
+	e := setupHostEnv(t)
+	_, token := e.register(t, "accounting", "laptop", "agent")
+	e.beat(t, token, "agent")
+	task := e.newTask(t, "synthetic routine")
+	code, _ := e.do(t, "POST", "/api/v1/host/claim", token, nil)
+	if code != http.StatusOK {
+		t.Fatalf("claim returned %d", code)
+	}
+	ctx := context.Background()
+	claimed, err := e.Engine.GetTask(ctx, task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx = domain.WithTaskClaim(ctx, task.ID, claimed.ClaimGeneration)
+	if err := e.Engine.CompleteTask(ctx, task.ID, *claimed.LeasedBy, json.RawMessage(`{"response":"routine finished"}`)); err != nil {
+		t.Fatal(err)
+	}
+	attempts := attemptsOf(t, e, task.ID)
+	if len(attempts) != 1 || attempts[0].Status != "COMPLETED" || attempts[0].CompletedAt == nil {
+		t.Fatalf("completion left inconsistent attempts: %+v", attempts)
+	}
+}
+
+func TestHostCannotReviveExpiredLease(t *testing.T) {
+	e := setupHostEnv(t)
+	_, token := e.register(t, "expiry", "laptop", "agent")
+	e.beat(t, token, "agent")
+	task := e.newTask(t, "expiry")
+	if code, _ := e.do(t, "POST", "/api/v1/host/claim", token, nil); code != 200 {
+		t.Fatal(code)
+	}
+	_, err := e.DB.Pool.Exec(context.Background(), `UPDATE tasks SET lease_expires_at=now()-interval '1 second' WHERE id=$1`, task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, route := range []string{"heartbeat", "complete", "fail"} {
+		if code, _ := e.do(t, "POST", "/api/v1/host/tasks/"+task.ID.String()+"/"+route, token, map[string]any{"output": map[string]string{"response": "expired"}}); code == 200 {
+			t.Errorf("expired %s accepted", route)
+		}
+	}
+}
+
+func TestReclaimedHostRejectsPreviousGeneration(t *testing.T) {
+	e := setupHostEnv(t)
+	_, token := e.register(t, "same host", "laptop", "agent")
+	e.beat(t, token, "agent")
+	task := e.newTask(t, "reclaimed")
+	if code, _ := e.do(t, "POST", "/api/v1/host/claim", token, nil); code != 200 {
+		t.Fatal(code)
+	}
+	ctx := context.Background()
+	if _, err := e.DB.Pool.Exec(ctx, `UPDATE tasks SET max_retries=3,lease_expires_at=now()-interval '1 second' WHERE id=$1`, task.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.Engine.ReapExpiredLeases(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if code, _ := e.do(t, "POST", "/api/v1/host/claim", token, nil); code != 200 {
+		t.Fatal(code)
+	}
+	key := token + task.ID.String()
+	if e.generations[key] != 2 {
+		t.Fatalf("reclaim generation = %d", e.generations[key])
+	}
+	e.generations[key] = 1
+	for _, route := range []string{"heartbeat", "fail", "complete"} {
+		if code, _ := e.do(t, "POST", "/api/v1/host/tasks/"+task.ID.String()+"/"+route, token, map[string]any{"output": map[string]string{"response": "stale"}}); code != http.StatusGone {
+			t.Fatalf("stale %s status = %d", route, code)
+		}
+	}
+	e.generations[key] = 2
+	if code, _ := e.do(t, "POST", "/api/v1/host/tasks/"+task.ID.String()+"/complete", token, map[string]any{"output": map[string]string{"response": "current"}}); code != 200 {
+		t.Fatal(code)
+	}
+	attempts := attemptsOf(t, e, task.ID)
+	if len(attempts) != 2 || attempts[0].Status != "TIMED_OUT" || attempts[1].Status != "COMPLETED" {
+		t.Fatalf("unexpected attempts: %+v", attempts)
+	}
+}
+
+func TestSpotifyIntentRequiresMatchingDeviceReceipt(t *testing.T) {
+	e := setupHostEnv(t)
+	_, phone := e.register(t, "test phone", "phone", "phone_apps")
+	code, reply := e.do(t, "POST", "/api/v1/jj/messages", e.auth, map[string]any{"message": "open Spotify"})
+	if code != 201 {
+		t.Fatalf("intent: %d %v", code, reply)
+	}
+	id := uuid.MustParse(unwrap(reply)["task_id"].(string))
+	ctx := context.Background()
+	task, err := e.Engine.GetTask(ctx, id)
+	if err != nil || task.DeadlineAt == nil || task.WaitingReason == nil || task.Status != domain.TaskStatusQueued {
+		t.Fatalf("offline intent: %+v %v", task, err)
+	}
+	e.beat(t, phone, "phone_apps")
+	code, reply = e.do(t, "POST", "/api/v1/host/claim", phone, nil)
+	if code != 200 {
+		t.Fatalf("claim: %d %v", code, reply)
+	}
+	path := "/api/v1/host/tasks/" + id.String() + "/complete"
+	if code, _ := e.do(t, "POST", path, phone, map[string]any{"output": map[string]string{"response": "done"}}); code != 400 {
+		t.Fatalf("unverified completion: %d", code)
+	}
+	receipt := map[string]any{"package": "com.spotify.music", "intent_id": id, "state": "intent_accepted", "claim_generation": 1}
+	if code, reply = e.do(t, "POST", path, phone, map[string]any{"output": map[string]any{"receipt": receipt, "response": "Android accepted the Spotify launch."}}); code != 200 {
+		t.Fatalf("receipt: %d %v", code, reply)
+	}
+	if code, _ := e.do(t, "POST", path, phone, map[string]any{"output": map[string]any{"receipt": receipt}}); code != http.StatusOK {
+		t.Fatalf("retransmitted receipt: %d", code)
+	}
+	if len(attemptsOf(t, e, id)) != 1 {
+		t.Fatal("receipt replay duplicated the attempt")
+	}
+	task, err = e.Engine.GetTask(ctx, id)
+	if err != nil || task.Outcome == nil || *task.Outcome != "verified" || task.WaitingReason != nil {
+		t.Fatalf("outcome: %+v %v", task, err)
+	}
+}
+
+func TestPhoneExpiryDistinguishesMissingDispatchFromMissingReceipt(t *testing.T) {
+	e := setupHostEnv(t)
+	_, phone := e.register(t, "test phone", "phone", "phone_apps")
+	ctx := context.Background()
+	launch := func() uuid.UUID {
+		status, reply := e.do(t, "POST", "/api/v1/jj/messages", e.auth, map[string]any{"message": "open Spotify"})
+		if status != 201 {
+			t.Fatalf("create: %d %v", status, reply)
+		}
+		return uuid.MustParse(unwrap(reply)["task_id"].(string))
+	}
+	for _, dispatched := range []bool{false, true} {
+		id := launch()
+		want := "blocked"
+		if dispatched {
+			e.beat(t, phone, "phone_apps")
+			if code, _ := e.do(t, "POST", "/api/v1/host/claim", phone, nil); code != 200 {
+				t.Fatal(code)
+			}
+			want = "externally_unknown"
+		}
+		_, err := e.DB.Pool.Exec(ctx, `UPDATE tasks SET deadline_at=now()-interval '1 minute',
+            lease_expires_at=CASE WHEN leased_by IS NULL THEN NULL ELSE now()-interval '1 minute' END WHERE id=$1`, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = e.Engine.ReapExpiredLeases(ctx); err != nil {
+			t.Fatal(err)
+		}
+		task, err := e.Engine.GetTask(ctx, id)
+		if err != nil || !task.IsTerminal() || task.Outcome == nil || *task.Outcome != want {
+			t.Fatalf("dispatched=%v task=%+v err=%v", dispatched, task, err)
+		}
+		if code, _ := e.do(t, "POST", "/api/v1/host/claim", phone, nil); code != 204 {
+			t.Fatalf("expired launch unexpectedly dispatched: %d", code)
+		}
+	}
 }

@@ -4,12 +4,14 @@ import { isDone } from "@/components/StatusBadge";
 /** A JJ plan root (its own orchestration record) as opposed to a standalone or chat task. */
 // A plan's title is "<manager name> Orchestration: <request>". Names cannot contain a colon, so a chat title never matches.
 export const isPlan = (t: Task) => t.manager_domain === "JJ" && /^[^:]{1,30} Orchestration: /.test(t.title ?? "");
-const isChat = (t: Task) => (t.input_payload as { kind?: string } | null | undefined)?.kind === "chat";
+const taskKind = (t: Task) => (t.input_payload as { kind?: string } | null | undefined)?.kind;
+const isChat = (t: Task) => taskKind(t) === "chat";
+const isPhoneLaunch = (t: Task) => taskKind(t) === "phone_app_launch";
 
 /** Failed or cancelled standalone tasks continue in place. The server enforces the same rule. */
-export const canResume = (t: Task) => (t.status === "FAILED" || t.status === "CANCELLED") && !t.parent_id && !isPlan(t);
+export const canResume = (t: Task) => (t.status === "FAILED" || t.status === "CANCELLED") && !t.parent_id && !isPlan(t) && !isPhoneLaunch(t);
 /** Plans, and finished work in general, are repeated by submitting the same request again. */
-export const canRunAgain = (t: Task) => isDone(t.status) && !t.parent_id && !isChat(t) && (isPlan(t) || t.status === "COMPLETED");
+export const canRunAgain = (t: Task) => isDone(t.status) && !t.parent_id && !isChat(t) && !isPhoneLaunch(t) && (isPlan(t) || t.status === "COMPLETED");
 export const canDelete = (t: Task) => isDone(t.status);
 /** Finished top-level work can be archived; a subtask goes with its parent. */
 export const canArchive = (t: Task) => isDone(t.status) && !t.parent_id;
@@ -85,7 +87,7 @@ export function findRecentResult(tasks: Task[], goal: string, now = Date.now(), 
   let best: Task | null = null;
   let bestAt = 0;
   for (const t of tasks) {
-    if (t.status !== "COMPLETED" || t.parent_id || isChat(t) || normGoal(t.goal ?? "") !== want) continue;
+    if (t.status !== "COMPLETED" || t.parent_id || isChat(t) || isPhoneLaunch(t) || normGoal(t.goal ?? "") !== want) continue;
     const at = Date.parse(t.completed_at ?? t.updated_at);
     if (Number.isNaN(at) || now - at > maxAgeMs || at <= bestAt) continue;
     best = t;

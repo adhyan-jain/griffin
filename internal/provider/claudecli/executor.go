@@ -246,7 +246,7 @@ func (e *Executor) Execute(ctx context.Context, task *domain.Task) (*worker.Exec
 	allowed := ""
 	if m := e.cfg.MCP; m != nil && task.ID != uuid.Nil {
 		cfgPath := filepath.Join(ws, "mcp.json")
-		if err := os.WriteFile(cfgPath, m.config(task.ID.String()), 0o600); err != nil {
+		if err := os.WriteFile(cfgPath, m.config(task.ID.String(), task.ClaimGeneration), 0o600); err != nil {
 			return fail(execID, err, false)
 		}
 		args = append(args, "--mcp-config", cfgPath)

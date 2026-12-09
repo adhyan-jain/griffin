@@ -40,6 +40,10 @@ func (h *WorkerHandler) ClaimTask(w http.ResponseWriter, r *http.Request) {
 	var req ClaimTaskRequest
 	_ = json.NewDecoder(r.Body).Decode(&req)
 	if req.WorkerID != "" {
+		if middleware.ReservedWorkerID(req.WorkerID) {
+			httputil.ErrorJSON(w, domain.ErrForbidden)
+			return
+		}
 		workerID = req.WorkerID
 	}
 
@@ -140,4 +144,17 @@ func (h *WorkerHandler) FailTask(w http.ResponseWriter, r *http.Request) {
 	httputil.JSON(w, http.StatusOK, map[string]string{
 		"message": "Task failure recorded successfully",
 	})
+}
+
+// ownsWorkerLease checks the authenticated worker identity and the generation of upgraded claims.
+func ownsWorkerLease(r *http.Request, task *domain.Task) bool {
+	if task == nil || task.Status != domain.TaskStatusRunning || task.LeasedBy == nil ||
+		*task.LeasedBy != middleware.GetWorkerID(r.Context()) || middleware.ReservedWorkerID(*task.LeasedBy) ||
+		task.LeaseExpiresAt == nil || !task.LeaseExpiresAt.After(time.Now()) {
+		return false
+	}
+	if task.ActiveAttemptID != nil && r.Header.Get(domain.ClaimGenerationHeader) == "" {
+		return false
+	}
+	return matchesHostGeneration(r, task)
 }

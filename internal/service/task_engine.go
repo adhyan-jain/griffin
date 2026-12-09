@@ -46,10 +46,8 @@ type TaskEngine struct {
 	onActionDecided func(ctx context.Context, a *domain.Approval, approved bool)
 	// onPostingMissing is told when an application draft says its posting does not exist, so the listing is closed.
 	onPostingMissing func(ctx context.Context, userID uuid.UUID, company, role string)
-	// onJJTurnComplete transforms a completed JJ turn output (grounding check, actions, turn append).
-	onJJTurnComplete func(ctx context.Context, task *domain.Task, output json.RawMessage) (json.RawMessage, error)
-	// onJJTurnFail handles a failed JJ turn with fallback (Gemini fallback, quota exhaustion note).
-	onJJTurnFail func(ctx context.Context, task *domain.Task, reason string) (json.RawMessage, error)
+	// prepareJJTurn transforms a completed JJ turn output (grounding check, actions, turn append).
+	prepareJJTurn func(ctx context.Context, task *domain.Task, output json.RawMessage) (json.RawMessage, func(context.Context) error, error)
 	// onAgentJobComplete posts the finished job report to the origin chat.
 	onAgentJobComplete func(ctx context.Context, task *domain.Task, output json.RawMessage) error
 	// onAgentJobFail posts the failed job notice to the origin chat.
@@ -115,14 +113,9 @@ func (e *TaskEngine) OnApplicationApproved(f func(ctx context.Context, a *domain
 	e.onApplicationApproved = f
 }
 
-// OnJJTurnComplete sets what happens when a JJ turn task completes.
-func (e *TaskEngine) OnJJTurnComplete(f func(ctx context.Context, task *domain.Task, output json.RawMessage) (json.RawMessage, error)) {
-	e.onJJTurnComplete = f
-}
-
-// OnJJTurnFail sets what happens when a JJ turn task fails.
-func (e *TaskEngine) OnJJTurnFail(f func(ctx context.Context, task *domain.Task, reason string) (json.RawMessage, error)) {
-	e.onJJTurnFail = f
+// OnPrepareJJTurn sets what happens when a JJ turn task completes.
+func (e *TaskEngine) OnPrepareJJTurn(f func(ctx context.Context, task *domain.Task, output json.RawMessage) (json.RawMessage, func(context.Context) error, error)) {
+	e.prepareJJTurn = f
 }
 
 // OnAgentJobComplete sets what happens when an agent job task completes.
@@ -182,6 +175,15 @@ func NewTaskEngine(taskRepo repository.TaskRepository, approvalRepo repository.A
 func (e *TaskEngine) CreateTask(ctx context.Context, task *domain.Task, dependencyIDs []uuid.UUID) (*domain.Task, error) {
 	if err := task.Validate(); err != nil {
 		return nil, err
+	}
+
+	if intent := domain.PhoneLaunchOf(task); intent != nil {
+		now := time.Now()
+		if task.DeadlineAt == nil || !task.DeadlineAt.After(now) || task.DeadlineAt.After(now.Add(domain.PhoneLaunchWindow)) ||
+			intent.Package != domain.SpotifyPackage || !strings.HasPrefix(intent.WorkerID, "host:") ||
+			len(intent.Requires) != 1 || intent.Requires[0] != domain.HostCapPhoneApps {
+			return nil, fmt.Errorf("%w: a fresh phone launch requires a permitted phone, package and deadline", domain.ErrValidation)
+		}
 	}
 
 	// 1. Determine initial status based on dependencies if not explicitly pre-set
@@ -299,31 +301,48 @@ func (e *TaskEngine) CompleteTask(ctx context.Context, taskID uuid.UUID, workerI
 	if workerID != orchestratorWorkerID && domain.IsEmptyOutput(output) {
 		return errors.Join(domain.ErrValidation, errors.New("task output is empty: a task cannot be completed without a result"))
 	}
-	if e.onJJTurnComplete != nil {
-		if t, gerr := e.taskRepo.GetTaskByID(ctx, taskID); gerr == nil && t != nil && domain.IsJJTurn(t) {
-			if transformed, err := e.onJJTurnComplete(ctx, t, output); err == nil && len(transformed) > 0 {
-				output = transformed
-			}
+	var publish func(context.Context) error
+	task, err := e.taskRepo.GetTaskByID(ctx, taskID)
+	if err != nil {
+		return err
+	}
+	if intent := domain.PhoneLaunchOf(task); intent != nil {
+		generation := domain.TaskClaimGeneration(ctx, taskID)
+		output = intent.VerifiedOutput(task, workerID, output)
+		if generation == nil || *generation != task.ClaimGeneration || output == nil {
+			return fmt.Errorf("%w: matching Android launch receipt required", domain.ErrValidation)
+		}
+	}
+	if e.prepareJJTurn != nil && domain.IsJJTurn(task) {
+		output, publish, err = e.prepareJJTurn(ctx, task, output)
+		if err != nil {
+			return err
+		}
+	}
+	if err := e.taskRepo.CompleteTask(ctx, taskID, workerID, output); err != nil {
+		return fmt.Errorf("task_engine: complete task: %w", err)
+	}
+	if e.onPostingMissing != nil && task != nil && domain.IsApplyTask(task.InputPayload) && domain.PostingNotFound(domain.OutputText(output)) {
+		var payload struct {
+			ApplyFor struct{ Company, Role string } `json:"apply_for"`
+		}
+		if json.Unmarshal(task.InputPayload, &payload) == nil {
+			e.onPostingMissing(ctx, task.UserID, payload.ApplyFor.Company, payload.ApplyFor.Role)
+		}
+	}
+	if publish != nil {
+		if err := publish(ctx); err != nil {
+			e.logger.Error("Could not publish committed JJ turn", "task_id", taskID, "error", err)
 		}
 	}
 	if e.onAgentJobComplete != nil {
-		if t, gerr := e.taskRepo.GetTaskByID(ctx, taskID); gerr == nil && t != nil && domain.IsAgentJob(t.Title) {
-			_ = e.onAgentJobComplete(ctx, t, output)
+		if task, err := e.taskRepo.GetTaskByID(ctx, taskID); err == nil && task != nil && domain.IsAgentJob(task.Title) {
+			if err := e.onAgentJobComplete(ctx, task, output); err != nil {
+				e.logger.Error("Could not publish committed job result", "task_id", taskID, "error", err)
+			}
 		}
 	}
-	e.createProposals(ctx, taskID, output) // before the proposing task completes, so each proposal can depend on it
-	err := e.taskRepo.CompleteTask(ctx, taskID, workerID, output)
-	if err != nil {
-		return fmt.Errorf("task_engine: complete task: %w", err)
-	}
-
-	_ = e.taskRepo.RecordEvent(ctx, &domain.TaskEvent{
-		TaskID:    taskID,
-		EventType: "STATUS_CHANGE",
-		Message:   "Task execution completed successfully",
-		Metadata:  json.RawMessage("{}"),
-	})
-
+	e.createProposals(ctx, taskID, output)
 	if e.onTaskCompleted != nil {
 		if t, gerr := e.taskRepo.GetTaskByID(ctx, taskID); gerr == nil && t != nil {
 			e.onTaskCompleted(ctx, t, output)
@@ -512,12 +531,9 @@ func (e *TaskEngine) FailTask(ctx context.Context, taskID uuid.UUID, workerID st
 		return fmt.Errorf("task_engine: fail task lookup: %w", err)
 	}
 
-	if e.onJJTurnFail != nil && domain.IsJJTurn(task) {
-		if fallbackOut, ferr := e.onJJTurnFail(ctx, task, reason); ferr == nil && len(fallbackOut) > 0 {
-			return e.CompleteTask(ctx, taskID, workerID, fallbackOut)
-		}
+	if domain.PhoneLaunchOf(task) != nil {
+		retryable = false
 	}
-
 	// Calculate exponential backoff with jitter
 	backoff := calculateBackoff(task.RetryCount, reason)
 
@@ -637,12 +653,16 @@ func (e *TaskEngine) RequestApproval(ctx context.Context, taskID uuid.UUID, appr
 	if err := e.taskRepo.TransitionToApproval(ctx, taskID, approval); err != nil {
 		return err
 	}
+	e.notifyApproval(ctx, approval)
+	return nil
+}
+
+func (e *TaskEngine) notifyApproval(ctx context.Context, approval *domain.Approval) {
 	if an, ok := e.notifier.(ApprovalNotifier); ok && an != nil {
 		nctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 8*time.Second)
 		defer cancel()
 		an.ApprovalRequested(nctx, approval)
 	}
-	return nil
 }
 
 // HasApprovedAction reports whether the task's owner has approved the given action type for this task.
@@ -728,11 +748,6 @@ func (e *TaskEngine) createProposals(ctx context.Context, taskID uuid.UUID, outp
 			// An approved act proposal runs with tools on the laptop host, which is where messages are sent from.
 			child.InputPayload = json.RawMessage(`{"proposed_by":"` + parent.ID.String() + `","requires":["agent"],"tool_mode":"act"}`)
 		}
-		created, cerr := e.CreateTask(ctx, child, []uuid.UUID{parent.ID})
-		if cerr != nil {
-			e.logger.Warn("Could not create a proposed task", "title", p.Title, "error", cerr)
-			continue
-		}
 		text := p.Why
 		if text != "" {
 			text += "\n\n"
@@ -748,12 +763,17 @@ func (e *TaskEngine) createProposals(ctx context.Context, taskID uuid.UUID, outp
 			// Approving this also grants the act tier for exactly this task, which is what lets a push run.
 			actionType, risk = domain.ToolApprovalAction, domain.ApprovalRiskHigh
 		}
-		if rerr := e.RequestApproval(ctx, created.ID, &domain.Approval{
-			ID: uuid.New(), UserID: parent.UserID, TaskID: created.ID, ActionType: actionType,
+		approval := &domain.Approval{
+			ID: uuid.New(), UserID: parent.UserID, TaskID: child.ID, ActionType: actionType,
 			RiskLevel: risk, Summary: p.Title, ActionPayload: payload,
-		}); rerr != nil {
-			e.logger.Warn("Could not hold a proposed task for approval", "title", p.Title, "error", rerr)
 		}
+		child.Status = domain.TaskStatusAwaitingApproval
+		if err := e.taskRepo.CreateHeldProposal(ctx, child, approval); err != nil {
+			e.logger.Warn("Could not hold a proposed task for approval", "title", p.Title, "error", err)
+			continue
+		}
+		waiting[strings.ToLower(p.Title)] = true
+		e.notifyApproval(ctx, approval)
 	}
 	if len(rejected) > 0 {
 		_ = e.taskRepo.RecordEvent(ctx, &domain.TaskEvent{
@@ -816,32 +836,30 @@ func (e *TaskEngine) DeferToHost(ctx context.Context, task *domain.Task) bool {
 // HoldApplicationDraft stops a finished application draft at the owner's Approvals page instead of completing the
 // task, whichever process ran it. It returns true when the task was paused for approval; false means the caller
 // completes the task as usual (not an application, no draft text, or the owner already approved a draft).
-func (e *TaskEngine) HoldApplicationDraft(ctx context.Context, task *domain.Task, output json.RawMessage) bool {
+func (e *TaskEngine) HoldApplicationDraft(ctx context.Context, task *domain.Task, output json.RawMessage) (bool, error) {
 	if task == nil || !domain.IsApplyTask(task.InputPayload) {
-		return false
+		return false, nil
 	}
 	draft := strings.TrimSpace(domain.OutputText(output))
 	if draft == "" {
-		return false
+		return false, nil
 	}
-	if a, err := e.ApprovedApproval(ctx, task, domain.ApplyDraftApprovalAction); err != nil || a != nil {
-		return false
+	a, err := e.ApprovedApproval(ctx, task, domain.ApplyDraftApprovalAction)
+	if err != nil {
+		return false, err
+	}
+	if a != nil {
+		return false, nil
 	}
 	var p struct {
 		ApplyFor struct{ Company, Role string } `json:"apply_for"`
 	}
 	_ = json.Unmarshal(task.InputPayload, &p)
 	if domain.PostingNotFound(draft) {
-		// Nothing to approve or submit: the listing is closed so it is never drafted again.
-		if e.onPostingMissing != nil {
-			e.onPostingMissing(ctx, task.UserID, p.ApplyFor.Company, p.ApplyFor.Role)
-		}
-		e.logger.Info("Application found no posting; listing closed, no approval asked", "task_id", task.ID)
-		return false
+		return false, nil
 	}
 	if err := e.RequestApproval(ctx, task.ID, domain.ApplyDraftApproval(task, draft)); err != nil {
-		e.logger.Error("Could not request approval for an application draft; completing the task instead", "task_id", task.ID, "error", err)
-		return false
+		return false, err
 	}
 	e.logger.Info("Application drafted; paused for the owner's review", "task_id", task.ID)
 	// The posting is real, so now it is worth finding people for a referral.
@@ -854,7 +872,7 @@ func (e *TaskEngine) HoldApplicationDraft(ctx context.Context, task *domain.Task
 			e.logger.Warn("Could not start the referral search", "task_id", task.ID, "error", err)
 		}
 	}
-	return true
+	return true, nil
 }
 
 // FinishApprovedApplication completes an application task whose draft the owner approved, with the draft held on

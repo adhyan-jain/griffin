@@ -207,7 +207,7 @@ func (w *Worker) ProcessNext(ctx context.Context) (bool, error) {
 	if cc, ok := w.executor.(CapacityChecker); ok && !cc.HasCapacity() {
 		return false, nil // no room for another agent: leave the task queued
 	}
-	task, err := w.engine.ClaimTask(ctx, w.ID, w.leaseDuration)
+	task, err := w.engine.ClaimTask(domain.WithFencedDispatch(ctx), w.ID, w.leaseDuration)
 	if err != nil {
 		return false, fmt.Errorf("claim task: %w", err)
 	}
@@ -215,6 +215,7 @@ func (w *Worker) ProcessNext(ctx context.Context) (bool, error) {
 		return false, nil // Queue was empty
 	}
 
+	ctx = domain.WithTaskClaim(ctx, task.ID, task.ClaimGeneration)
 	w.inFlight.Add(1)
 	defer w.inFlight.Add(-1)
 
@@ -261,6 +262,9 @@ func (w *Worker) ProcessNext(ctx context.Context) (bool, error) {
 		Status:          "RUNNING",
 		PlannedProvider: planned,
 		StartedAt:       start,
+	}
+	if task.ActiveAttemptID != nil {
+		attempt.ID = *task.ActiveAttemptID
 	}
 	if w.taskRepo != nil {
 		w.recordAttempt(ctx, attempt)
@@ -322,7 +326,7 @@ func (w *Worker) ProcessNext(ctx context.Context) (bool, error) {
 	case service.Answered:
 		out, _ := json.Marshal(map[string]string{"response": answer})
 		if err := w.engine.CompleteTask(ctx, task.ID, w.ID, out); err != nil {
-			w.logger.Error("engine.CompleteTask failed", "worker_id", w.ID, "task_id", task.ID, "error", err)
+			return true, fmt.Errorf("complete task: %w", err)
 		} else {
 			w.notifyFinished(ctx, task.ID)
 		}
@@ -384,12 +388,12 @@ func (w *Worker) ProcessNext(ctx context.Context) (bool, error) {
 			task.Status = domain.TaskStatusBlockedAwaitingProvider
 			task.FailureReason = &errMsg
 			if err := w.engine.UpdateTask(ctx, task); err != nil {
-				w.logger.Error("engine.UpdateTask failed for blocked task", "worker_id", w.ID, "task_id", task.ID, "error", err)
+				return true, fmt.Errorf("block task: %w", err)
 			}
 		} else {
 			w.logger.Warn("Task execution failed", "worker_id", w.ID, "task_id", task.ID, "error", errMsg)
 			if err := w.engine.FailTask(ctx, task.ID, w.ID, errMsg, retryable); err != nil {
-				w.logger.Error("engine.FailTask failed", "worker_id", w.ID, "task_id", task.ID, "error", err)
+				return true, fmt.Errorf("fail task: %w", err)
 			} else {
 				w.notifyFinished(ctx, task.ID)
 			}
@@ -440,12 +444,15 @@ func (w *Worker) ProcessNext(ctx context.Context) (bool, error) {
 
 	if res.RequiresApproval != nil {
 		w.logger.Info("Task execution paused for approval", "worker_id", w.ID, "task_id", task.ID)
-		_ = w.engine.RequestApproval(ctx, task.ID, res.RequiresApproval)
-		return true, nil
+		return true, w.engine.RequestApproval(ctx, task.ID, res.RequiresApproval)
 	}
 
 	// A drafted application waits on the owner's Approvals page; approving it re-queues the task to finish.
-	if w.holdApplicationDraft(ctx, task, res) {
+	held, err := w.holdApplicationDraft(ctx, task, res)
+	if err != nil {
+		return true, err
+	}
+	if held {
 		attempt.Status = "AWAITING_APPROVAL"
 		attempt.DurationMs = durationMs
 		now := time.Now().UTC()
@@ -470,12 +477,11 @@ func (w *Worker) ProcessNext(ctx context.Context) (bool, error) {
 		output = buildChatOutput(chatText, pName, facts)
 	}
 	if err := w.engine.CompleteTask(ctx, task.ID, w.ID, output); err != nil {
-		w.logger.Error("engine.CompleteTask failed", "worker_id", w.ID, "task_id", task.ID, "error", err)
+		return true, fmt.Errorf("complete task: %w", err)
 	} else {
 		if !chat {
 			w.saveResultFile(ctx, task, res)
 			w.savePlaybook(ctx, task, res)
-			w.saveTracker(ctx, task, res)
 		}
 		w.notifyFinished(ctx, task.ID)
 	}

@@ -486,12 +486,15 @@ func main() {
 	gmailSyncer := &service.GmailSyncer{InboxRepo: inboxRepo, Events: inboundRepo, Triage: triage, Tasks: taskRepo, Logger: logger}
 	jobDiscovery := &service.JobDiscoveryService{
 		DiscoveryRepo: discoveryRepo,
-		Pipeline:      &service.OpportunityPipeline{Tasks: taskRepo, Profiles: ownerProfiles, Logger: logger},
+		Pipeline:      &service.OpportunityPipeline{Tasks: taskRepo, Profiles: ownerProfiles},
 		Client:        &http.Client{Timeout: 20 * time.Second},
 		Logger:        logger,
 	}
 	opsRepo := repository.NewOperationRepository(repoDB)
 	briefer.Ops = opsRepo
+	if cfg.MorningBriefShadow {
+		briefer.Shadow = repository.NewReportRepository(repoDB)
+	}
 	briefer.Watchdog = &service.OutreachWatchdog{Outreach: outreachRepo, Drafter: outreachDrafter(cfg), Sender: dsaCoach.Sender, Profiles: ownerProfiles, Logger: logger}
 	ttsService := service.NewTTSService("")
 
@@ -687,6 +690,10 @@ func main() {
 			JobDiscovery:         jobDiscovery,
 			TTS:                  ttsService,
 			ProactiveOps: []handlers.ProactiveOp{
+				{Name: "lease_expiry", Timeout: 2 * time.Second, Run: func(c context.Context) error {
+					_, err := engine.ReapExpiredLeases(c)
+					return err
+				}},
 				// Due reminders, then the due tasks plain code can finish, run first so the tick's runnable count
 				// (and so the EC2 wake) only sees what is left for a model or a device.
 				{Name: "reminders", Timeout: 8 * time.Second, Run: func(c context.Context) error {

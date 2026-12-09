@@ -155,8 +155,7 @@ func NewServer(deps ServerDependencies) *Server {
 		deps.Orchestrator = service.NewJJOrchestrator(deps.Engine, deps.OrchRepo, deps.TaskRepo, deps.ManagerRegistry, deps.Factory, nil, deps.Logger)
 	}
 	if deps.Agent != nil && deps.Engine != nil {
-		deps.Engine.OnJJTurnComplete(deps.Agent.CompleteJJTurn)
-		deps.Engine.OnJJTurnFail(deps.Agent.FailJJTurn)
+		deps.Engine.OnPrepareJJTurn(deps.Agent.PrepareJJTurn)
 		deps.Engine.OnAgentJobComplete(deps.Agent.CompleteAgentJob)
 		deps.Engine.OnAgentJobFail(deps.Agent.FailAgentJob)
 	}
@@ -224,7 +223,8 @@ func NewServer(deps ServerDependencies) *Server {
 	}
 
 	taskHandler := handlers.NewTaskHandler(deps.Engine, deps.TaskRepo, deps.Wakeup, scaleToZero)
-	if deps.Agent != nil {
+	inlineAgent, concreteAgent := deps.Agent.(*agent.Agent)
+	if deps.Agent != nil && (!concreteAgent || inlineAgent.Model != nil) {
 		taskHandler.WithAgent(deps.Agent)
 	}
 	if deps.Orchestrator != nil {
@@ -390,6 +390,7 @@ func NewServer(deps ServerDependencies) *Server {
 	}
 	if hostSvc != nil {
 		jjChatHandler.WithDeviceCheck(hostSvc.CanCover)
+		jjChatHandler.WithPhoneTarget(hostSvc.LaunchTarget)
 	}
 	if deps.Agent != nil {
 		jjChatHandler.WithAgent(deps.Agent)

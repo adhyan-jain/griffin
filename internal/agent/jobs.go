@@ -60,6 +60,9 @@ type JobResult struct {
 // RunJob works on a long job until it finishes, fails, or the slice's deadline nears. The job always runs as
 // OriginScheduled: an outward tool only makes an Approval for the owner, and the job carries on with other work.
 func (a *Agent) RunJob(ctx context.Context, in JobInput) (*JobResult, error) {
+	if a.Model == nil {
+		return nil, fmt.Errorf("agent: inference provider unavailable")
+	}
 	maxRounds, maxAge := in.MaxRounds, in.MaxAge
 	if maxRounds <= 0 {
 		maxRounds = defaultJobRounds

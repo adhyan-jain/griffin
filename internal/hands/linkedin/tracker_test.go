@@ -2,7 +2,6 @@ package linkedin
 
 import (
 	"context"
-	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -60,14 +59,6 @@ func TestAnswerCarriesTheTrackerSection(t *testing.T) {
 		t.Fatalf("%q", a)
 	}
 }
-
-type failingExtractor struct{}
-
-func (failingExtractor) Extract(context.Context, string, string, []string) (Row, error) {
-	return Row{}, errors.New("x")
-}
-
-var _ Extractor = failingExtractor{}
 
 type scriptedExtractor map[string]Row
 

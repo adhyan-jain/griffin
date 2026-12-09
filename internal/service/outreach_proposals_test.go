@@ -105,3 +105,9 @@ func TestWithoutTheOwnersProfileNoOutreachIsProposed(t *testing.T) {
 		t.Fatal("claims cannot be checked without the profile, so nothing is proposed")
 	}
 }
+
+func (r *proposalRepo) CreateHeldProposal(_ context.Context, t *domain.Task, a *domain.Approval) error {
+	r.created = append(r.created, t)
+	r.approvals = append(r.approvals, a)
+	return nil
+}

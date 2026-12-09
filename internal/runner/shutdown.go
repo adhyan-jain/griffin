@@ -150,15 +150,6 @@ type IdleShutdownConfig struct {
 	DrainTimeout  time.Duration // Maximum window to wait for in-flight tasks to complete
 }
 
-// DefaultIdleShutdownConfig returns recommended production defaults.
-func DefaultIdleShutdownConfig() IdleShutdownConfig {
-	return IdleShutdownConfig{
-		IdleTimeout:   300 * time.Second, // 5 minutes idle
-		CheckInterval: 5 * time.Second,
-		DrainTimeout:  30 * time.Second,
-	}
-}
-
 // IdleShutdownMonitor supervises the runner host, drains workers, and safely stops the VM.
 type IdleShutdownMonitor struct {
 	taskCounter TaskCounter

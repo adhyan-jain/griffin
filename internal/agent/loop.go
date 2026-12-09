@@ -98,6 +98,9 @@ type run struct {
 
 // Run answers one message. Nothing is stored when it returns an error, so the caller can fall back cleanly.
 func (a *Agent) Run(ctx context.Context, in Input) (*Result, error) {
+	if a.Model == nil {
+		return nil, fmt.Errorf("agent: inference provider unavailable")
+	}
 	if in.Origin == "" {
 		return nil, fmt.Errorf("agent: the caller must set the origin")
 	}

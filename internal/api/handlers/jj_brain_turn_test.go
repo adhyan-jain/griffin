@@ -203,7 +203,7 @@ func TestTaskHandler_GetTask_JJTurnDeadlineFallback(t *testing.T) {
 		InputPayload: payload,
 	}
 
-	repo := &fakeDeadlineRepo{claimedTask: task}
+	repo := &fakeDeadlineRepo{claimedTask: task, mockTaskRepoForTasksTest: mockTaskRepoForTasksTest{tasks: map[uuid.UUID]*domain.Task{taskID: task}}}
 	engine := service.NewTaskEngine(repo, nil, nil)
 	th := NewTaskHandler(engine, repo, nil, false)
 	fa := &fakeAgent{res: &agent.Result{Reply: "Gemini fallback reply"}}

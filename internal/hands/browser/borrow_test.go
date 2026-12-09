@@ -31,11 +31,11 @@ func TestBorrowCopiesOnlyTheNamedSitesAndLeavesTheSourceAlone(t *testing.T) {
 	}
 	schema := "CREATE TABLE cookies(host_key TEXT, name TEXT, value BLOB);"
 	srcDB, dstDB := filepath.Join(src, "Network", "Cookies"), filepath.Join(dst, "Default", "Cookies")
-	sqlite(t, srcDB, schema+"INSERT INTO cookies VALUES('.linkedin.com','li_at','new'),('.bank.example','sid','secret'),('.google.com','SID','g');")
-	sqlite(t, dstDB, schema+"INSERT INTO cookies VALUES('.linkedin.com','li_at','old'),('.keep.example','k','v');")
+	sqlite(t, srcDB, schema+"INSERT INTO cookies VALUES('.linkedin.com','li_at','new'),('.bank.example','sid','secret'),('.google.com','SID','g'),('linkedin.com','root','a'),('www.linkedin.com','sub','b'),('notlinkedin.com','other','src');")
+	sqlite(t, dstDB, schema+"INSERT INTO cookies VALUES('.linkedin.com','li_at','old'),('.keep.example','k','v'),('notlinkedin.com','other','dst');")
 
 	n, err := BorrowCookies(src, dst, []string{"linkedin.com"})
-	if err != nil || n != 1 {
+	if err != nil || n != 3 {
 		t.Fatalf("n=%d err=%v", n, err)
 	}
 	if got := sqlite(t, dstDB, "SELECT value FROM cookies WHERE host_key='.linkedin.com'"); got != "new" {
@@ -47,7 +47,10 @@ func TestBorrowCopiesOnlyTheNamedSitesAndLeavesTheSourceAlone(t *testing.T) {
 	if got := sqlite(t, dstDB, "SELECT count(*) FROM cookies WHERE host_key='.keep.example'"); got != "1" {
 		t.Fatal("other cookies already in Griffin's profile must stay")
 	}
-	if got := sqlite(t, srcDB, "SELECT count(*) FROM cookies"); got != "3" {
+	if got := sqlite(t, dstDB, "SELECT value FROM cookies WHERE host_key='notlinkedin.com'"); got != "dst" {
+		t.Fatalf("unrelated destination cookie replaced: %q", got)
+	}
+	if got := sqlite(t, srcDB, "SELECT count(*) FROM cookies"); got != "6" {
 		t.Fatal("the source must not change")
 	}
 }

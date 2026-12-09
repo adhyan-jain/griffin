@@ -63,13 +63,6 @@ func NewSchedulerHandler(
 	}
 }
 
-// WithScheduleRepo returns a copy of SchedulerHandler with the given ScheduleRepository.
-func (h *SchedulerHandler) WithScheduleRepo(repo repository.ScheduleRepository) *SchedulerHandler {
-	cp := *h
-	cp.scheduleRepo = repo
-	return &cp
-}
-
 // TickResponse captures the result of a scheduled tick evaluation.
 type TickResponse struct {
 	EvaluatedAt      time.Time `json:"evaluated_at"`

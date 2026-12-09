@@ -78,17 +78,19 @@ func TestSystemStatusStore_Aggregates(t *testing.T) {
 	}
 
 	// Attempts: newest finished first, RUNNING excluded.
-	ins := func(status, msg string, ago time.Duration) {
+	ins := func(provider, status, msg string, ago time.Duration) {
 		_, err := env.DB.Pool.Exec(ctx, `
-			INSERT INTO task_attempts (task_id, worker_id, status, error_message, started_at, completed_at)
-			VALUES ($1,'w',$2,$3,$4,$4)`, running, status, msg, now.Add(-ago))
+			INSERT INTO task_attempts (task_id, worker_id, status, error_message, started_at, completed_at, actual_provider)
+			VALUES ($1,'w',$2,$3,$4,$4,$5)`, running, status, msg, now.Add(-ago), provider)
 		if err != nil {
 			t.Fatalf("insert attempt: %v", err)
 		}
 	}
-	ins("COMPLETED", "", time.Hour)
-	ins("FAILED", "error: authentication required", time.Minute)
-	ins("RUNNING", "", time.Second)
+	ins("antigravity", "COMPLETED", "", time.Hour)
+	ins("antigravity", "FAILED", "error: authentication required", time.Minute)
+	ins("", "COMPLETED", "", time.Second) // device receipt provides no model health evidence
+	ins("", "UNKNOWN", "", time.Second)
+	ins("antigravity", "RUNNING", "", time.Second)
 	atts, err = store.RecentAttempts(ctx, 10)
 	if err != nil {
 		t.Fatal(err)

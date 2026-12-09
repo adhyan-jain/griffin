@@ -413,7 +413,10 @@ func (e *AntigravityExecutor) Execute(ctx context.Context, task *domain.Task) (*
 
 	cmd := exec.Command(e.cfg.BinaryPath, args...)
 	cmd.Dir = wsDir
-	cmd.Env = append(os.Environ(), "GRIFFIN_TASK_ID="+task.ID.String())
+	cmd.Env = append(os.Environ(), "GRIFFIN_TASK_ID="+task.ID.String(), fmt.Sprintf("GRIFFIN_CLAIM_GENERATION=%d", task.ClaimGeneration))
+	if task.LeasedBy != nil {
+		cmd.Env = append(cmd.Env, "GRIFFIN_TASK_WORKER_ID="+*task.LeasedBy)
+	}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 
 	var stdoutBuf, stderrBuf bytes.Buffer

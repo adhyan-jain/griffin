@@ -23,7 +23,7 @@ type ChatAgent interface {
 	Undo(ctx context.Context, userID uuid.UUID, actionID string) (string, error)
 	BrainContext(ctx context.Context, userID, convID uuid.UUID) (string, error)
 	RecordUserTurn(ctx context.Context, userID, convID uuid.UUID, message string) (uuid.UUID, error)
-	CompleteJJTurn(ctx context.Context, task *domain.Task, rawOutput json.RawMessage) (json.RawMessage, error)
+	PrepareJJTurn(ctx context.Context, task *domain.Task, rawOutput json.RawMessage) (json.RawMessage, func(context.Context) error, error)
 	FailJJTurn(ctx context.Context, task *domain.Task, reason string) (json.RawMessage, error)
 	CompleteAgentJob(ctx context.Context, task *domain.Task, output json.RawMessage) error
 	FailAgentJob(ctx context.Context, task *domain.Task, reason string) error

@@ -275,9 +275,11 @@ class ApiClient(private val store: SecretStore, private val prefs: android.conte
 
     // ---- the host protocol, as this phone (the host token, not the owner's sign-in) -----------------------------
 
-    private fun host(method: String, path: String, body: JSONObject? = null): Pair<Int, String> {
+    private fun host(method: String, path: String, body: JSONObject? = null, generation: Long? = null): Pair<Int, String> {
         val token = store.get("host_token") ?: throw ApiException("This phone is not registered yet.", 401)
-        val r = call(method, "$apiUrl$path", mapOf("Authorization" to "Bearer $token"), body?.toString() ?: if (method == "POST") "{}" else null)
+        val headers = mutableMapOf("Authorization" to "Bearer $token", "X-Griffin-Host-Protocol" to "2")
+        if (generation != null) headers["X-Griffin-Claim-Generation"] = generation.toString()
+        val r = call(method, "$apiUrl$path", headers, body?.toString() ?: if (method == "POST") "{}" else null)
         if (r.first == 401) store.put("host_token", null)
         if (r.first !in 200..299) throw ApiException(message(r.second, "Griffin answered HTTP ${r.first}."), r.first)
         return r
@@ -297,6 +299,8 @@ class ApiClient(private val store: SecretStore, private val prefs: android.conte
         val callId: String = "",
         val inBackground: Boolean = false,
         val control: PhoneControl? = null,
+        val generation: Long = 0,
+        val launchPackage: String? = null,
     )
 
     /** Leases the next task for this phone, or null. Tasks that are not phone jobs are failed back, not run. */
@@ -306,13 +310,17 @@ class ApiClient(private val store: SecretStore, private val prefs: android.conte
         val root = JSONObject(text).let { it.optJSONObject("data") ?: it }
         val task = root.optJSONObject("task") ?: return null
         val id = task.getString("id")
+        val generation = task.optLong("claim_generation")
         val payload = task.optJSONObject("input_payload")
             ?: runCatching { JSONObject(task.optString("input_payload")) }.getOrNull()
+        if (payload?.optString("kind") == "phone_app_launch") {
+            return PhoneTask(id, "Launch app", emptySet(), generation = generation, launchPackage = payload.optString("package"))
+        }
         val phoneObj = payload?.optJSONObject("phone")
         val action = phoneObj?.optString("action").orEmpty()
         val goal = phoneObj?.optString("goal").orEmpty().ifEmpty { task.optString("goal").orEmpty() }
         val approved = root.optJSONArray("approved_actions")?.let { a -> (0 until a.length()).map { a.getString(it) }.toSet() } ?: emptySet()
-        parsePhoneControl(payload?.optJSONObject("phone_control"))?.let { return PhoneTask(id, "Phone: ${it.action}", approved, action = it.action, control = it) }
+        parsePhoneControl(payload?.optJSONObject("phone_control"))?.let { return PhoneTask(id, "Phone: ${it.action}", approved, action = it.action, control = it, generation = generation) }
         val callActions = setOf("automated_call", "call", "direct_call", "whatsapp_call")
         if (action in callActions) {
             val inBackground = phoneObj?.optBoolean("in_background", false) ?: false
@@ -334,17 +342,25 @@ class ApiClient(private val store: SecretStore, private val prefs: android.conte
                 message = message,
                 callId = callId,
                 inBackground = inBackground,
+                generation = generation,
             )
         }
-        if (goal.isEmpty()) { failTask(id, "This phone only runs phone jobs.", retryable = true); return null }
-        return PhoneTask(id, goal, approved)
+        val claimed = PhoneTask(id, goal, approved, generation = generation)
+        if (goal.isEmpty()) { failTask(claimed, "This phone only runs phone jobs.", retryable = true); return null }
+        return claimed
     }
 
-    fun renewLease(taskId: String) { host("POST", "/api/v1/host/tasks/$taskId/heartbeat") }
-    fun completeTask(taskId: String, response: String) { host("POST", "/api/v1/host/tasks/$taskId/complete", JSONObject().put("output", JSONObject().put("response", response))) }
-    fun failTask(taskId: String, reason: String, retryable: Boolean) { host("POST", "/api/v1/host/tasks/$taskId/fail", JSONObject().put("reason", reason.take(500)).put("retryable", retryable)) }
-    fun requestApproval(taskId: String, actionType: String, summary: String, payload: JSONObject) {
-        host("POST", "/api/v1/host/tasks/$taskId/approval", JSONObject().put("action_type", actionType).put("summary", summary.take(500)).put("risk_level", "HIGH").put("payload", payload))
+    fun renewLease(task: PhoneTask) { host("POST", "/api/v1/host/tasks/${task.id}/heartbeat", generation = task.generation) }
+    fun completeTask(task: PhoneTask, response: String) { host("POST", "/api/v1/host/tasks/${task.id}/complete", JSONObject().put("output", JSONObject().put("response", response)), task.generation) }
+    fun completeLaunch(task: PhoneTask) {
+        val receipt = JSONObject().put("intent_id", task.id).put("claim_generation", task.generation)
+            .put("state", "intent_accepted").put("package", task.launchPackage)
+        val output = JSONObject().put("response", "Android accepted the Spotify launch.").put("receipt", receipt)
+        host("POST", "/api/v1/host/tasks/${task.id}/complete", JSONObject().put("output", output), task.generation)
+    }
+    fun failTask(task: PhoneTask, reason: String, retryable: Boolean) { host("POST", "/api/v1/host/tasks/${task.id}/fail", JSONObject().put("reason", reason.take(500)).put("retryable", retryable), task.generation) }
+    fun requestApproval(task: PhoneTask, actionType: String, summary: String, payload: JSONObject) {
+        host("POST", "/api/v1/host/tasks/${task.id}/approval", JSONObject().put("action_type", actionType).put("summary", summary.take(500)).put("risk_level", "HIGH").put("payload", payload), task.generation)
     }
 
     /** Asks the server (which holds the model key) what to do next on this screen. */

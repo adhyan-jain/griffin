@@ -16,6 +16,7 @@ import (
 // server is the smallest MCP server that serves tools over stdio: newline-delimited JSON-RPC 2.0 with initialize,
 // tools/list and tools/call. Every tool lives in the Griffin API; this only forwards, with the host token and task id.
 type server struct {
+	generation, workerID  string
 	apiURL, token, taskID string
 	isWorker              bool
 	http                  *http.Client
@@ -125,6 +126,12 @@ func (s *server) do(ctx context.Context, method, path string, body any) (json.Ra
 	}
 	req.Header.Set("Authorization", "Bearer "+s.token)
 	req.Header.Set("Content-Type", "application/json")
+	if s.isWorker && s.workerID != "" {
+		req.Header.Set("X-Worker-ID", s.workerID)
+	}
+	if s.generation != "" {
+		req.Header.Set("X-Griffin-Claim-Generation", s.generation)
+	}
 	resp, err := s.http.Do(req)
 	if err != nil {
 		return nil, 0, err

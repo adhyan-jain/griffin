@@ -137,6 +137,11 @@ func AuthenticateUser(opts AuthOptions) func(http.Handler) http.Handler {
 	}
 }
 
+// ReservedWorkerID identifies lease holders that use a separate authentication path.
+func ReservedWorkerID(id string) bool {
+	return strings.HasPrefix(id, "host:") || strings.HasPrefix(id, "tick:") || id == "JJ_ORCHESTRATOR"
+}
+
 // AuthenticateWorker protects background worker endpoints with a shared secret API key.
 // The key is accepted via X-Worker-Key / X-Worker-API-Key / Bearer and compared in constant time.
 func AuthenticateWorker(workerAPIKey string) func(http.Handler) http.Handler {
@@ -164,6 +169,10 @@ func AuthenticateWorker(workerAPIKey string) func(http.Handler) http.Handler {
 				workerID = "worker-remote"
 			}
 
+			if ReservedWorkerID(workerID) {
+				unauthorizedResponse(w, "Invalid worker identity")
+				return
+			}
 			ctx := context.WithValue(r.Context(), WorkerIDKey, workerID)
 			next.ServeHTTP(w, r.WithContext(ctx))
 		})
@@ -176,14 +185,6 @@ func GetUserID(ctx context.Context) (uuid.UUID, error) {
 		return val, nil
 	}
 	return uuid.Nil, errors.New("no authenticated user in context")
-}
-
-// GetUserEmail retrieves the authenticated user's email from context.
-func GetUserEmail(ctx context.Context) string {
-	if val, ok := ctx.Value(UserEmailKey).(string); ok {
-		return val
-	}
-	return ""
 }
 
 // GetWorkerID retrieves the worker ID from context.

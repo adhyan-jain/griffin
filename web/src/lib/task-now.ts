@@ -35,7 +35,7 @@ export function deriveNow(task: Task, events: TaskEvent[], attempts: TaskAttempt
   const stamps = [task.updated_at, ...events.map((e) => e.created_at), ...attempts.map((a) => a.completed_at ?? a.started_at)];
   const lastActivityAt = stamps.reduce((a, b) => (new Date(b).getTime() > new Date(a).getTime() ? b : a));
   const latest = [...attempts].sort((a, b) => b.attempt_number - a.attempt_number)[0];
-  const payload = task.input_payload as { worker_key?: unknown } | null | undefined;
+  const payload = task.input_payload as { worker_key?: unknown; kind?: string } | null | undefined;
 
   // A JJ parent is not executed by a worker: it coordinates its steps. Say that, and name the worker
   // that is actually running a step, instead of claiming "not assigned".
@@ -60,6 +60,16 @@ export function deriveNow(task: Task, events: TaskEvent[], attempts: TaskAttempt
   // A step that needs a device the owner has not got online is waiting for it, not for a worker.
   const device = coordinating ? null : waitingForDevice(task);
   if (device) stage = `Waiting for ${device} to come online`;
+  if (task.waiting_reason === "provider_unavailable" && ["QUEUED", "RETRYING"].includes(task.status)) {
+    stage = "Waiting for an inference provider";
+  }
+  if (payload?.kind === "phone_app_launch") {
+    if (task.outcome === "verified") stage = "Android accepted the Spotify launch";
+    else if (task.outcome === "externally_unknown") stage = "Launch unconfirmed. Check Spotify on your phone.";
+    else if (task.waiting_reason === "device_offline") stage = "The launch expired before the phone claimed it";
+    else if (task.status === "RUNNING") stage = "Waiting for Android to acknowledge the launch";
+    else if (task.status === "QUEUED") stage = "Waiting for your phone to claim the launch";
+  }
   return {
     stage,
     lastActivityAt,

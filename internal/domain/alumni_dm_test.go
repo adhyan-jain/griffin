@@ -68,3 +68,14 @@ func TestTheNextAlumniToMessageArePickedInCodeACMFirst(t *testing.T) {
 		t.Fatalf("the limit holds: %d", len(got))
 	}
 }
+
+func TestAlumniInAIRolesAreProposedFirst(t *testing.T) {
+	list := AlumniHeader + "\n" +
+		"| Ravi Kumar | 2023 | Atlassian | Backend Engineer | ACM VIT | https://www.linkedin.com/in/ravi | x | not contacted | 2026-11-20 |\n" +
+		"| Meera Das | 2025 | Razorpay | ML Engineer | | https://www.linkedin.com/in/meera | x | not contacted | 2026-11-20 |\n" +
+		"| Sara Iyer | 2024 | Google | AI Engineer | ACM VIT | https://www.linkedin.com/in/sara | x | not contacted | 2026-11-20 |"
+	ps := AlumniDMProposals(list, 8)
+	if len(ps) != 3 || ps[0].Contact.Name != "Sara Iyer" || ps[1].Contact.Name != "Meera Das" || ps[2].Contact.Name != "Ravi Kumar" {
+		t.Fatalf("AI roles first (ACM first within), then the rest: %+v", ps)
+	}
+}

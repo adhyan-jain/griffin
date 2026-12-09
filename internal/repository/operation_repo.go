@@ -5,12 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
 	"github.com/griffin/core/internal/database"
-	"time"
+	"github.com/griffin/core/internal/domain"
 )
 
 // Operation is one claimed run of a scheduled operation.
@@ -63,16 +64,31 @@ func (r *OperationRepository) Claim(ctx context.Context, userID uuid.UUID, opTyp
 
 // Complete marks a claimed run succeeded and records the success time.
 func (r *OperationRepository) Complete(ctx context.Context, userID uuid.UUID, opType string, op *Operation) error {
-	if _, err := r.pool.Exec(ctx, `
-		UPDATE scheduled_operations SET status='succeeded', finished_at=NOW(), updated_at=NOW(), lease_expires_at=NULL, last_error=''
-		WHERE id=$1`, op.ID); err != nil {
+	return r.CompleteWithResult(ctx, userID, opType, op, nil)
+}
+
+// CompleteWithResult commits the occurrence evidence and its cursor under the same claim.
+func (r *OperationRepository) CompleteWithResult(ctx context.Context, userID uuid.UUID, opType string, op *Operation, result json.RawMessage) error {
+	cmd, err := r.pool.Exec(ctx, `
+        WITH finished AS (
+            UPDATE scheduled_operations
+            SET status='succeeded', result=$5, finished_at=now(), updated_at=now(), lease_expires_at=NULL, last_error=''
+            WHERE id=$1 AND user_id=$2 AND op_type=$3 AND attempts=$4
+              AND status='running' AND lease_expires_at > clock_timestamp()
+            RETURNING user_id, op_type, finished_at
+        )
+        INSERT INTO operation_cursors (user_id, op_type, last_success_at, last_error)
+        SELECT user_id, op_type, finished_at, '' FROM finished
+        ON CONFLICT (user_id, op_type) DO UPDATE SET
+            last_success_at=greatest(operation_cursors.last_success_at, excluded.last_success_at),
+            last_error='', updated_at=now()`, op.ID, userID, opType, op.Attempts, result)
+	if err != nil {
 		return fmt.Errorf("complete operation: %w", err)
 	}
-	_, err := r.pool.Exec(ctx, `
-		INSERT INTO operation_cursors (user_id, op_type, last_success_at, last_error)
-		VALUES ($1, $2, NOW(), '')
-		ON CONFLICT (user_id, op_type) DO UPDATE SET last_success_at=NOW(), last_error='', updated_at=NOW()`, userID, opType)
-	return err
+	if cmd.RowsAffected() == 0 {
+		return domain.ErrLeaseExpired
+	}
+	return nil
 }
 
 // Fail records a failed attempt. It is retried after retryAfter until maxAttempts, then marked dead.
@@ -87,19 +103,27 @@ func (r *OperationRepository) Fail(ctx context.Context, userID uuid.UUID, opType
 			msg = msg[:500]
 		}
 	}
-	if _, err := r.pool.Exec(ctx, `
-		UPDATE scheduled_operations SET
-			status = CASE WHEN attempts >= $3 THEN 'dead' ELSE 'failed' END,
-			next_attempt_at = NOW() + make_interval(secs => $4),
-			last_error = $2, finished_at = NOW(), updated_at = NOW(), lease_expires_at = NULL
-		WHERE id = $1`, op.ID, msg, maxAttempts, retryAfter.Seconds()); err != nil {
+	cmd, err := r.pool.Exec(ctx, `
+        WITH finished AS (
+            UPDATE scheduled_operations SET
+                status = CASE WHEN attempts >= $5 THEN 'dead' ELSE 'failed' END,
+                next_attempt_at = now() + make_interval(secs => $6),
+                last_error=$7, finished_at=now(), updated_at=now(), lease_expires_at=NULL
+            WHERE id=$1 AND user_id=$2 AND op_type=$3 AND attempts=$4
+              AND status='running' AND lease_expires_at > clock_timestamp()
+            RETURNING user_id, op_type, last_error
+        )
+        INSERT INTO operation_cursors (user_id, op_type, last_error)
+        SELECT user_id, op_type, last_error FROM finished
+        ON CONFLICT (user_id, op_type) DO UPDATE SET last_error=excluded.last_error, updated_at=now()`,
+		op.ID, userID, opType, op.Attempts, maxAttempts, retryAfter.Seconds(), msg)
+	if err != nil {
 		return fmt.Errorf("fail operation: %w", err)
 	}
-	_, err := r.pool.Exec(ctx, `
-		INSERT INTO operation_cursors (user_id, op_type, last_error)
-		VALUES ($1, $2, $3)
-		ON CONFLICT (user_id, op_type) DO UPDATE SET last_error=$3, updated_at=NOW()`, userID, opType, msg)
-	return err
+	if cmd.RowsAffected() == 0 {
+		return domain.ErrLeaseExpired
+	}
+	return nil
 }
 
 // Cursor returns the persisted cursor JSON for (user, operation); empty object when none.

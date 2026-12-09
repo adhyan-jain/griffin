@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -77,8 +78,8 @@ func (h HostAgentHandler) CallTool(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	task, err := h.Tasks.GetTask(r.Context(), taskID)
-	if err != nil || task == nil || task.UserID != host.UserID || task.Status != domain.TaskStatusRunning ||
-		task.LeasedBy == nil || *task.LeasedBy != host.WorkerID() {
+	if (r.Header.Get(domain.ClaimGenerationHeader) == "" && task != nil && task.ClaimGeneration > 0) || err != nil || task == nil || domain.PhoneLaunchOf(task) != nil || task.UserID != host.UserID || task.Status != domain.TaskStatusRunning ||
+		task.LeasedBy == nil || *task.LeasedBy != host.WorkerID() || task.LeaseExpiresAt == nil || !task.LeaseExpiresAt.After(time.Now()) || !matchesHostGeneration(r, task) {
 		httputil.ErrorJSON(w, domain.ErrForbidden)
 		return
 	}
@@ -86,7 +87,7 @@ func (h HostAgentHandler) CallTool(w http.ResponseWriter, r *http.Request) {
 	if len(args) == 0 && len(req.Arguments) > 0 {
 		args = req.Arguments
 	}
-	resp, err := h.Tools.RunTool(r.Context(), task, r.PathValue("name"), args)
+	resp, err := h.Tools.RunTool(domain.WithTaskClaim(r.Context(), task.ID, task.ClaimGeneration), task, r.PathValue("name"), args)
 	if err != nil {
 		httputil.ErrorJSON(w, errors.Join(domain.ErrNotFound, err))
 		return
@@ -114,7 +115,7 @@ func (h HostAgentHandler) WorkerCallTool(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	task, err := h.Tasks.GetTask(r.Context(), taskID)
-	if err != nil || task == nil || task.Status != domain.TaskStatusRunning || task.LeasedBy == nil {
+	if err != nil || !ownsWorkerLease(r, task) {
 		httputil.ErrorJSON(w, domain.ErrForbidden)
 		return
 	}
@@ -122,7 +123,7 @@ func (h HostAgentHandler) WorkerCallTool(w http.ResponseWriter, r *http.Request)
 	if len(args) == 0 && len(req.Arguments) > 0 {
 		args = req.Arguments
 	}
-	resp, err := h.Tools.RunTool(r.Context(), task, r.PathValue("name"), args)
+	resp, err := h.Tools.RunTool(domain.WithTaskClaim(r.Context(), task.ID, task.ClaimGeneration), task, r.PathValue("name"), args)
 	if err != nil {
 		httputil.ErrorJSON(w, errors.Join(domain.ErrNotFound, err))
 		return

@@ -28,7 +28,7 @@ SHA="$(git rev-parse --short HEAD)"
 case "$TARGET" in lambda|worker|all|rollback-worker) ;; *) sed -n '2,12p' "$0"; exit 2;; esac
 [ -z "$(git status --porcelain --untracked-files=no)" ] || { echo "refusing to deploy with uncommitted changes (build must match commit $SHA)" >&2; exit 1; }
 
-run() { echo "+ $*"; [ "$APPLY" -eq 1 ] && "$@" || true; }
+run() { echo "+ $*"; if [ "$APPLY" -eq 1 ]; then "$@"; fi; }
 say() { echo; echo "== $*"; }
 [ "$APPLY" -eq 1 ] && echo "APPLY mode: deploying commit $SHA" || echo "DRY RUN (add --apply to execute). Commit $SHA"
 
@@ -43,16 +43,25 @@ smoke_api() {
 
 deploy_lambda() {
   say "API Lambda ($FN)"
+  REV="(current revision)"
   run bash scripts/package-lambda.sh build/griffin-api.zip
   if [ "$APPLY" -eq 1 ]; then
     PREV="$(aws lambda get-function-configuration --function-name "$FN" --query CodeSha256 --output text)"
+    REV="$(aws lambda get-function-configuration --function-name "$FN" --query RevisionId --output text)"
+    WANT="$(openssl dgst -sha256 -binary build/griffin-api.zip | base64 -w0)"
     echo "previous CodeSha256: $PREV (rebuild that commit with scripts/package-lambda.sh to roll back)"
   fi
   # --query keeps the function's environment (database URLs, API keys) out of the output and any log of it.
-  run aws lambda update-function-code --function-name "$FN" --zip-file fileb://build/griffin-api.zip --architectures arm64 --publish \
+  run aws lambda update-function-code --function-name "$FN" --zip-file fileb://build/griffin-api.zip --architectures arm64 --publish --revision-id "$REV" \
     --query '{Version:Version,CodeSha256:CodeSha256,LastModified:LastModified,State:State}' --output json
   run aws lambda wait function-updated --function-name "$FN"
-  [ "$APPLY" -eq 1 ] && smoke_api || echo "(after --apply: smoke test of /healthz, /api/v1/system/status and /api/v1/jj/messages)"
+  if [ "$APPLY" -eq 1 ]; then
+    GOT="$(aws lambda get-function-configuration --function-name "$FN" --query CodeSha256 --output text)"
+    [ "$GOT" = "$WANT" ] || { echo "Lambda code SHA-256 mismatch after deployment" >&2; return 1; }
+    smoke_api
+  else
+    echo "(after --apply: smoke test of /healthz, /api/v1/system/status and /api/v1/jj/messages)"
+  fi
 }
 
 remote_script() { cat <<'EOS'

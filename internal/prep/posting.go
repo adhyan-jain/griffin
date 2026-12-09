@@ -256,15 +256,6 @@ func SelectProjects(p Profile, title, description string) []domain.PackageProjec
 	return out
 }
 
-// PostingSkills names the skills a posting asks for, for messages.
-func PostingSkills(title, description string) []string {
-	var out []string
-	for _, m := range assess.SkillsIn(title + ". " + description) {
-		out = append(out, m.Skill)
-	}
-	return out
-}
-
 // Evidence lists the posting words each project choice, question and required document rests on.
 func Evidence(projects []domain.PackageProject, asked []Asked, docs []domain.RequiredDocument) []domain.Reason {
 	var out []domain.Reason

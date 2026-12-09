@@ -354,3 +354,44 @@ func TestTheOwnersRealProfileWordingBacksTheTemplate(t *testing.T) {
 		}
 	}
 }
+
+func TestAlumniNoteAndDMNameNoProjectAndLinkTheRightResume(t *testing.T) {
+	cases := []struct{ role, company, want string }{
+		{"Backend Engineer", "Razorpay", "backend"},
+		{"Software Engineer", "Razorpay", "sde"},
+		{"ML Engineer", "Razorpay", "ai_general"},
+		{"ML Engineer", "Pocket FM", "ai_echotales"},
+	}
+	for _, c := range cases {
+		url := ResumeLinkFor(RoleFocus(c.role), c.company)
+		if url != ResumeShareURLs[c.want] {
+			t.Errorf("%s at %s: want the %s resume, got %s", c.role, c.company, c.want, url)
+		}
+		o := AlumniOpts{ResumeURL: url, Posting: &RolePosting{Title: "SDE Intern", URL: "https://careers.example.com/jobs/4192"}}
+		note := AlumniNoteFor("Riya", c.company, false, o)
+		dm := AlumniMessageWith("Riya", c.company, false, o)
+		if n := len([]rune(note)); n == 0 || n > 300 {
+			t.Errorf("%s: note must fit 300 chars, got %d", c.company, n)
+		}
+		for _, m := range []string{note, dm} {
+			if strings.Contains(m, "ComputeHive") || strings.Contains(m, "EchoTales") || strings.Contains(m, "Palni") {
+				t.Errorf("no project in the message: %s", m)
+			}
+			if !strings.Contains(m, "fellow VITian") || !strings.Contains(m, url) {
+				t.Errorf("needs opener and resume link: %s", m)
+			}
+			ct := engineer()
+			ct.Company = c.company
+			ct.Message = m
+			if m == note {
+				ct.Channel = string(ChannelLinkedInNote)
+			}
+			if p := CheckOutreach(ct, ownerFacts); len(p) != 0 {
+				t.Errorf("fails the rules: %v\n%s", p, m)
+			}
+		}
+	}
+	if n := AlumniNoteFor("Riya", "Razorpay", false, AlumniOpts{}); strings.Contains(n, "Resume:") || strings.Contains(n, "class of") {
+		t.Errorf("absent inputs are left out: %s", n)
+	}
+}

@@ -12,6 +12,7 @@ import (
 
 	"github.com/griffin/core/internal/agent"
 	"github.com/griffin/core/internal/domain"
+	"github.com/griffin/core/internal/repository"
 )
 
 func TestTaskRepo_JJBrainClaimsAndFilters(t *testing.T) {
@@ -40,7 +41,7 @@ func TestTaskRepo_JJBrainClaimsAndFilters(t *testing.T) {
 	require.NoError(t, err)
 
 	// Host tries to claim it immediately
-	claimedHost, err := env.TaskRepo.ClaimNextTaskForHost(ctx, user, "host:laptop", []string{domain.HostCapJJBrain}, time.Minute)
+	claimedHost, err := env.TaskRepo.ClaimNextTaskForHost(ctx, user, "host:laptop", []string{domain.HostCapJJBrain}, time.Minute, false)
 	require.NoError(t, err)
 	assert.Nil(t, claimedHost, "host should not claim task whose host_not_before is in the future")
 
@@ -74,7 +75,7 @@ func TestTaskRepo_JJBrainClaimsAndFilters(t *testing.T) {
 	createdPast, err := env.TaskRepo.CreateTask(ctx, taskPast)
 	require.NoError(t, err)
 
-	claimedHostPast, err := env.TaskRepo.ClaimNextTaskForHost(ctx, user, "host:laptop", []string{domain.HostCapJJBrain}, time.Minute)
+	claimedHostPast, err := env.TaskRepo.ClaimNextTaskForHost(ctx, user, "host:laptop", []string{domain.HostCapJJBrain}, time.Minute, false)
 	require.NoError(t, err)
 	require.NotNil(t, claimedHostPast, "host can claim task whose host_not_before has arrived")
 	assert.Equal(t, createdPast.ID, claimedHostPast.ID)
@@ -135,8 +136,7 @@ func TestTaskEngine_JJTurnCompletionGroundingAndFallback(t *testing.T) {
 	}
 
 	// Wire hooks on engine
-	env.Engine.OnJJTurnComplete(ag.CompleteJJTurn)
-	env.Engine.OnJJTurnFail(ag.FailJJTurn)
+	env.Engine.OnPrepareJJTurn(ag.PrepareJJTurn)
 
 	// Create conversation and append user turn in store
 	require.NoError(t, store.SaveConversation(ctx, &agent.Conversation{ID: convID, UserID: user}))
@@ -245,7 +245,7 @@ func TestTaskRepo_AgentJobOnBrain(t *testing.T) {
 	assert.Equal(t, baseCount, cnt, "agent job without brain must not count as runnable task for EC2")
 
 	// Host cannot claim it even with jj_brain
-	hClaim, err := env.TaskRepo.ClaimNextTaskForHost(ctx, user, "host:test", []string{domain.HostCapJJBrain}, time.Minute)
+	hClaim, err := env.TaskRepo.ClaimNextTaskForHost(ctx, user, "host:test", []string{domain.HostCapJJBrain}, time.Minute, false)
 	require.NoError(t, err)
 	assert.Nil(t, hClaim, "host cannot claim agent job without jj_brain")
 
@@ -270,24 +270,33 @@ func TestTaskRepo_AgentJobOnBrain(t *testing.T) {
 	createdWithBrain, err := env.TaskRepo.CreateTask(ctx, taskWithBrain)
 	require.NoError(t, err)
 
+	require.NoError(t, repository.NewPostgresTaskRepository(env.DB.Pool).MarkAgentJobsWaitingForProvider(ctx))
+	waiting, err := env.Engine.GetTask(ctx, createdNoBrain.ID)
+	require.NoError(t, err)
+	require.NotNil(t, waiting.WaitingReason)
+	require.Equal(t, "provider_unavailable", *waiting.WaitingReason)
+	brainJob, err := env.Engine.GetTask(ctx, createdWithBrain.ID)
+	require.NoError(t, err)
+	require.Nil(t, brainJob.WaitingReason)
+
 	// Runnable count must increase by 1
 	cnt, err = env.TaskRepo.CountRunnableTasks(ctx)
 	require.NoError(t, err)
 	assert.Equal(t, baseCount+1, cnt, "agent job with jj_brain must count as runnable task for EC2")
 
 	// Host without jj_brain cannot claim it
-	hClaimNoBrain, err := env.TaskRepo.ClaimNextTaskForHost(ctx, user, "host:plain", []string{"agent"}, time.Minute)
+	hClaimNoBrain, err := env.TaskRepo.ClaimNextTaskForHost(ctx, user, "host:plain", []string{"agent"}, time.Minute, false)
 	require.NoError(t, err)
 	assert.Nil(t, hClaimNoBrain, "host without jj_brain cannot claim job requiring jj_brain")
 
 	// Host with jj_brain DOES claim it
-	hClaimBrain, err := env.TaskRepo.ClaimNextTaskForHost(ctx, user, "host:brain", []string{domain.HostCapJJBrain}, time.Minute)
+	hClaimBrain, err := env.TaskRepo.ClaimNextTaskForHost(ctx, user, "host:brain", []string{domain.HostCapJJBrain}, time.Minute, false)
 	require.NoError(t, err)
 	require.NotNil(t, hClaimBrain, "host with jj_brain can claim job requiring jj_brain")
 	assert.Equal(t, createdWithBrain.ID, hClaimBrain.ID)
 
 	// 3. Complete the task and verify post to origin conversation
-	err = env.Engine.CompleteTask(ctx, createdWithBrain.ID, "host:brain", json.RawMessage(`{"response":"Found 25 funds."}`))
+	err = env.Engine.CompleteTask(domain.WithTaskClaim(ctx, hClaimBrain.ID, hClaimBrain.ClaimGeneration), createdWithBrain.ID, "host:brain", json.RawMessage(`{"response":"Found 25 funds."}`))
 	require.NoError(t, err)
 
 	recent, err := store.RecentTurns(ctx, user, originConv, 5)
@@ -310,11 +319,11 @@ func TestTaskRepo_AgentJobOnBrain(t *testing.T) {
 	createdFail, err := env.TaskRepo.CreateTask(ctx, taskFail)
 	require.NoError(t, err)
 
-	claimedFail, err := env.TaskRepo.ClaimNextTaskForHost(ctx, user, "host:brain", []string{domain.HostCapJJBrain}, time.Minute)
+	claimedFail, err := env.TaskRepo.ClaimNextTaskForHost(ctx, user, "host:brain", []string{domain.HostCapJJBrain}, time.Minute, false)
 	require.NoError(t, err)
 	require.NotNil(t, claimedFail)
 
-	err = env.Engine.FailTask(ctx, createdFail.ID, "host:brain", "budget exceeded", false)
+	err = env.Engine.FailTask(domain.WithTaskClaim(ctx, claimedFail.ID, claimedFail.ClaimGeneration), createdFail.ID, "host:brain", "budget exceeded", false)
 	require.NoError(t, err)
 
 	recent, err = store.RecentTurns(ctx, user, originConv, 5)

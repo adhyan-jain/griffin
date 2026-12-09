@@ -102,11 +102,17 @@ func (j *JobRunner) runOne(ctx context.Context, task *domain.Task, deadline time
 	}
 	switch {
 	case res.Done:
+		if !j.finish(ctx, task, res, "", log) {
+			return false
+		}
 		j.postToOrigin(ctx, task, p, "Job done: "+res.Reply, res.Actions, log)
-		return j.finish(ctx, task, res, "", log)
+		return true
 	case res.Failed != "":
+		if !j.finish(ctx, task, res, res.Failed, log) {
+			return false
+		}
 		j.postToOrigin(ctx, task, p, "Job failed: "+res.Failed, res.Actions, log)
-		return j.finish(ctx, task, res, res.Failed, log)
+		return true
 	}
 	return false
 }
