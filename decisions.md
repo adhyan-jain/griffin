@@ -1380,3 +1380,5 @@ The PostgreSQL completion repository now locks dependent tasks in UUID order bef
 ### ADR-154. Persist recurring successors in the completion transaction
 
 A successfully completed cadence task creates its next occurrence before the completion transaction commits. The successor ID is deterministically derived from the preceding task ID, so repeated service callbacks encounter an idempotency conflict rather than create duplicates. Both repository and service paths use the same domain constructor for cadence, thread, schedule and payload semantics. A successor write failure rolls back completion. Permanent failure and expiry callbacks retain their existing scheduling paths; their replay durability remains separate work. No old completed routines are scanned or revived.
+
+The dependency and successful-completion recurrence guarantees deployed from `b4d8c39` to Lambda version 83 and the worker, with passing full Go checks and backend health checks. Release evidence is in [the pipeline audit](docs/pipeline-audit.md#durable-dependency-and-recurrence-release).

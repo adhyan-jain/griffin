@@ -354,3 +354,5 @@ Task completion previously committed before the service unblocked dependent task
 ### December 10, 2026 — Recurring completion survives process loss
 
 Recurring tasks previously created their next occurrence after completion committed, leaving a crash gap and allowing duplicate follow-ups if callbacks repeated. Successful completion now saves the successor in the same transaction, using a stable ID per preceding occurrence. Tests exercise direct repository completion without callbacks, repeated scheduling, and rollback on a rejected successor insert.
+
+The dependency and successful-completion recurrence guarantees deployed from `b4d8c39` to Lambda version 83 and the worker, with passing full Go checks and backend health checks. Release evidence is in [the pipeline audit](docs/pipeline-audit.md#durable-dependency-and-recurrence-release).
