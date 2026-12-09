@@ -16,7 +16,6 @@ import (
 	"github.com/griffin/core/internal/domain"
 	"github.com/griffin/core/internal/policy"
 	"github.com/griffin/core/internal/repository"
-	"github.com/griffin/core/internal/scheduler"
 	"github.com/griffin/core/internal/system1"
 )
 
@@ -491,38 +490,16 @@ func (e *TaskEngine) ScheduleNextCadence(ctx context.Context, t *domain.Task) {
 	if e == nil || e.taskRepo == nil || t == nil || len(t.InputPayload) == 0 {
 		return
 	}
-	var payload map[string]any
-	if err := json.Unmarshal(t.InputPayload, &payload); err != nil || payload == nil {
-		return
-	}
-	cad, ok := payload["cadence"].(string)
-	if !ok || cad == "" {
-		return
-	}
-	nextRun, err := scheduler.NextOccurrence(cad, time.Now().UTC())
-	if err != nil {
+	nextTask := domain.NextCadenceTask(t, time.Now().UTC())
+	if nextTask == nil {
 		return
 	}
 	rootID, _ := domain.ThreadOf(t)
-	payload[domain.ThreadIDKey] = rootID.String()
-	payload[domain.FollowUpOfKey] = t.ID.String()
-	nextPayload, _ := json.Marshal(payload)
-
-	nextTask := &domain.Task{
-		UserID:        t.UserID,
-		WorkspaceID:   t.WorkspaceID,
-		ManagerDomain: t.ManagerDomain,
-		Title:         t.Title,
-		Goal:          t.Goal,
-		InputPayload:  nextPayload,
-		Priority:      t.Priority,
-		Status:        domain.TaskStatusQueued,
-		ScheduledFor:  &nextRun,
-	}
+	nextRun := nextTask.ScheduledFor
 	if created, err := e.taskRepo.CreateTask(ctx, nextTask); err == nil {
 		e.logger.Info("Scheduled next recurring task run",
 			"task_id", created.ID, "parent_task_id", t.ID, "thread_id", rootID, "title", t.Title, "scheduled_for", nextRun)
-	} else {
+	} else if !errors.Is(err, domain.ErrIdempotentConflict) {
 		e.logger.Warn("Failed to schedule next recurring task run", "task_id", t.ID, "error", err)
 	}
 }

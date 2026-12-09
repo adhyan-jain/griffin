@@ -739,3 +739,5 @@ Named voice requests such as “play Believer on Spotify” now have a local typ
 ### Durable completion progress
 
 Dependency release now commits in the same PostgreSQL transaction as parent completion and the corresponding status events. Shared children are serialized across concurrent parent completions. Remaining completion-effect work includes durable chat publication, proposal creation and recurring follow-ups.
+
+Recurring tasks: successful completion now persists the next occurrence atomically and deduplicates repeated scheduling by stable successor identity. Remaining durable effects include chat publication, proposals, and follow-ups after permanent failure or expiry.

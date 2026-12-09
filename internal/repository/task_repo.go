@@ -475,6 +475,15 @@ func (r *PostgresTaskRepository) CompleteTask(ctx context.Context, taskID uuid.U
 	if err != nil {
 		return fmt.Errorf("release completion dependents: %w", err)
 	}
+	completed, err := NewPostgresTaskRepository(tx).GetTaskByID(ctx, taskID)
+	if err != nil {
+		return err
+	}
+	if next := domain.NextCadenceTask(completed, now); next != nil {
+		if _, err := NewPostgresTaskRepository(tx).CreateTask(ctx, next); err != nil {
+			return fmt.Errorf("create recurring successor: %w", err)
+		}
+	}
 	return tx.Commit(ctx)
 }
 

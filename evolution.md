@@ -350,3 +350,7 @@ The owner confirmed voice opening Spotify worked but named-song playback failed.
 ### December 10, 2026 — Remove the dependency release crash gap
 
 Task completion previously committed before the service unblocked dependent tasks. A crash could leave a completed parent with a waiting child. Moved release and its audit event into the repository completion transaction. Repeated concurrent-parent tests verify one child release, and an injected event failure verifies rollback of both parent completion and child release. This closes the dependency portion of the durable-effects milestone; chat publication, proposals and recurring follow-ups remain separate work.
+
+### December 10, 2026 — Recurring completion survives process loss
+
+Recurring tasks previously created their next occurrence after completion committed, leaving a crash gap and allowing duplicate follow-ups if callbacks repeated. Successful completion now saves the successor in the same transaction, using a stable ID per preceding occurrence. Tests exercise direct repository completion without callbacks, repeated scheduling, and rollback on a rejected successor insert.

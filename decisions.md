@@ -1376,3 +1376,7 @@ Parse “play <query> on/in/using Spotify” into a typed phone command and send
 ### ADR-153. Commit dependency release with task completion
 
 The PostgreSQL completion repository now locks dependent tasks in UUID order before accepting the parent completion. In the same transaction it completes the parent, releases children whose prerequisites are all completed, and writes their status events. Separate statements after acquiring the shared-child lock ensure concurrent parent completions observe committed prerequisites under READ COMMITTED. A rejected claim or event failure rolls back the transaction. The service callback remains compatible for alternate repositories; PostgreSQL no longer relies on it for dependency release. Other completion effects still require durable replay.
+
+### ADR-154. Persist recurring successors in the completion transaction
+
+A successfully completed cadence task creates its next occurrence before the completion transaction commits. The successor ID is deterministically derived from the preceding task ID, so repeated service callbacks encounter an idempotency conflict rather than create duplicates. Both repository and service paths use the same domain constructor for cadence, thread, schedule and payload semantics. A successor write failure rolls back completion. Permanent failure and expiry callbacks retain their existing scheduling paths; their replay durability remains separate work. No old completed routines are scanned or revived.
