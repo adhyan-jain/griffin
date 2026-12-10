@@ -1425,4 +1425,8 @@ The lease reaper processes bounded batches under row locks and skips rows anothe
 
 ### ADR-164. Make stale device-wait failure effects transactional
 
-When a step waits past the device window without ever starting, select and lock it in a bounded `SKIP LOCKED` batch. In one transaction, mark it failed with `outcome=blocked` and `waiting_reason=device_offline`, append its status event, publish its deterministic job notice, and save its cadence successor. JJ plan reconciliation remains an idempotent post-commit follow-up. The device-wait and cadence regressions pass; this change awaits backend rollout.
+When a step waits past the device window without ever starting, select and lock it in a bounded `SKIP LOCKED` batch. In one transaction, mark it failed with `outcome=blocked` and `waiting_reason=device_offline`, append its status event, publish its deterministic job notice, and save its cadence successor. JJ plan reconciliation remains an idempotent post-commit follow-up. The device-wait and cadence regressions pass; this shipped in Lambda 89.
+
+### ADR-165. Start collecting morning shadow snapshots without changing delivery
+
+The live Lambda's API Gateway integration targets the unqualified function, so its environment controls scheduler ticks. Enable only `MORNING_BRIEF_SHADOW_ENABLED=true`, preserving all other environment values under a RevisionId fence. The shadow has no sender and records a distinct `brief_morning_shadow` operation; existing delivery remains separate. The flag is enabled. The first persisted production observation has not yet been confirmed because the current environment cannot reach the database.

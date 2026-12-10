@@ -742,7 +742,9 @@ Dependency release now commits in the same PostgreSQL transaction as parent comp
 
 Recurring tasks: successful completion, terminal failure, and expired-lease recovery now persist the next occurrence atomically and deduplicate by stable successor identity. Expired active attempts are reconciled to `UNKNOWN` without replacing recorded usage/provider telemetry. Full-suite validation passed before Lambda 88 rollout.
 
-Steps that wait too long for a host now record `blocked/device_offline`, their event, terminal job notice, and recurring successor together in PostgreSQL. Focused integration coverage passes; rollout is pending.
+Steps that wait too long for a host now record `blocked/device_offline`, their event, terminal job notice, and recurring successor together in PostgreSQL. The path shipped in Lambda 89 after the full Go suite passed.
+
+The morning shadow flag is enabled on the live Lambda and only adds a separate no-sender canonical snapshot. The first production observation remains unverified; a seven-day sample and source coverage are still open acceptance gates.
 
 Successful background-agent job reports and grounded interactive JJ replies commit atomically with completion. Cross-owner conversation destinations and failed reply writes abort completion. Terminal failure notices and proposal replay are deployed with those effects.
 
