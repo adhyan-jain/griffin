@@ -767,3 +767,5 @@ Bedrock adapter: text-only CountTokens/Converse implementation and synthetic HTT
 The morning-shadow rollout now has an owner-visible status surface: an authenticated read-only endpoint returns up to seven recent owner-scoped occurrences, and `/brief` displays their dates/outcomes plus the latest run's coverage and sections. The initial view shipped in `a6bb70e` to Lambda 90; seven-run history shipped in `d7e75e0` to Lambda 91, and Vercel reported success. The scheduler flag remains enabled in production, but the first stored observation is unverified due to database connectivity.
 
 The snapshot's priorities section now reads open critical/high-priority tasks for the owner. It remains explicitly partial because personal priorities outside Griffin's task list are not connected. This shipped in `e76f1fc` to Lambda 92; Vercel reported success.
+
+Assessment cards in the snapshot now include company, role, platform, and any recorded deadline. They remain partial because mailbox sync coverage is unknown. Local rollout is pending.

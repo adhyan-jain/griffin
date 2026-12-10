@@ -23,7 +23,7 @@ func (r *ReportRepository) MorningSnapshot(ctx context.Context, owner uuid.UUID,
 			`SELECT id::text,title,created_at,deadline_at FROM inbound_events
               WHERE user_id=$1 AND deadline_at >= $2 AND deadline_at < $3 ORDER BY deadline_at,id`, false, false, []any{owner, local, local.AddDate(0, 0, 7)}},
 		{"assessments", "Pending assessment records. Mailbox sync coverage is unknown.",
-			`SELECT id::text,concat_ws(' · ',company,platform),updated_at,deadline FROM assessments
+			`SELECT id::text,concat_ws(' · ',company,nullif(role,''),platform),updated_at,deadline FROM assessments
               WHERE user_id=$1 AND status='pending' ORDER BY deadline NULLS LAST,id`, false, false, []any{owner}},
 		{"replies", "Recorded outreach replies in the previous 24 hours. Mailbox sync coverage is unknown.",
 			`SELECT id::text,coalesce(nullif(name,''),handle),replied_at,NULL::timestamptz FROM outreach_targets

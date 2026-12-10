@@ -1442,3 +1442,7 @@ Add an authenticated, read-only `GET /api/v1/brief/shadow` endpoint backed by th
 ### ADR-168. Ground the priorities section in open high-priority tasks
 
 Populate the morning snapshot's priorities section with the current owner's open `CRITICAL_P0` and `HIGH_P1` tasks. Always label this source partial because priorities outside Griffin's task list are not observed; record a successful read timestamp even when the scoped task set is empty. This uses existing task data and adds no migration or write path. Shipped in `e76f1fc`, Lambda 92 and the worker; Vercel reported success.
+
+### ADR-169. Include stored assessment context in the morning brief
+
+Show company, role, and platform for pending assessment records, with their stored deadline as the item due time. Mailbox sync coverage remains unknown, so this is a partial database view rather than a complete assessment inventory. No schema or write path changes; rollout pending.
