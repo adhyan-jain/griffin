@@ -531,7 +531,7 @@ exit 0
 	assert.Contains(t, dump.Args, "--output-format")
 	assert.Contains(t, dump.Args, "--disable-slash-commands")
 	assert.Contains(t, dump.Args, "--model")
-	assert.Contains(t, dump.Args, "gemini-3.8-flash-medium")
+	assert.Contains(t, dump.Args, "gemini-4-hydrogen-medium")
 	assert.Contains(t, dump.Args, "--print-timeout")
 	assert.NotContains(t, argsStr, "--dangerously-skip-permissions", "JJ turn must never skip permissions")
 }
@@ -581,7 +581,7 @@ echo '{"status":"SUCCESS","response":"Job completed successfully","num_turns":1,
 	assert.Contains(t, dump.Args, "--output-format")
 	assert.Contains(t, dump.Args, "--disable-slash-commands")
 	assert.Contains(t, dump.Args, "--model")
-	assert.Contains(t, dump.Args, "gemini-3.8-flash-high")
+	assert.Contains(t, dump.Args, "gemini-4-hydrogen-high")
 	assert.Contains(t, dump.Args, "--print-timeout")
 	assert.Contains(t, dump.Args, "900s")
 	assert.NotContains(t, argsStr, "--dangerously-skip-permissions", "Agent job on brain must never skip permissions")

@@ -361,7 +361,7 @@ func (e *AntigravityExecutor) Execute(ctx context.Context, task *domain.Task) (*
 		execTimeout = 95 * time.Second
 		jjModel := os.Getenv("JJ_AGY_MODEL")
 		if jjModel == "" {
-			jjModel = "gemini-3.8-flash-medium"
+			jjModel = "gemini-4-hydrogen-medium"
 		}
 		args = []string{
 			"-p", prompt,
@@ -383,7 +383,7 @@ func (e *AntigravityExecutor) Execute(ctx context.Context, task *domain.Task) (*
 		execTimeout = jobBudget + 30*time.Second
 		jobModel := os.Getenv("JJ_AGY_JOB_MODEL")
 		if jobModel == "" {
-			jobModel = "gemini-3.8-flash-high"
+			jobModel = "gemini-4-hydrogen-high"
 		}
 		args = []string{
 			"-p", prompt,
