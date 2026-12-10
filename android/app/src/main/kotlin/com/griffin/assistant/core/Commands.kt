@@ -78,8 +78,11 @@ object Commands {
         val s = clean(heard)
         if (s.isEmpty()) return Command.None
 
-        Regex("^play (.+) (?:on|in|using) spotify$").matchEntire(s)?.let {
-            return Command.SpotifyPlay(it.groupValues[1].trim())
+        // Keep named Spotify playback deterministic, while accepting the polite wrappers commonly
+        // produced by voice transcription. The query remains explicit; generic "play" stays media play.
+        Regex("^(?:please )?(?:can you |could you |would you )?play (.+?) (?:on|in|using) spotify(?: please)?$").matchEntire(s)?.let {
+            val query = it.groupValues[1].trim()
+            if (query.isNotEmpty()) return Command.SpotifyPlay(query)
         }
 
         // Call handling words, used while a call is ringing.

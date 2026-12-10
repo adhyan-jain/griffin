@@ -9,6 +9,9 @@ class CommandsTest {
     @Test fun `named Spotify playback stays on phone`() {
         assertEquals(Command.SpotifyPlay("believer"), p("play Believer on Spotify"))
         assertEquals(Command.SpotifyPlay("believer by imagine dragons"), p("play Believer by Imagine Dragons on Spotify"))
+        assertEquals(Command.SpotifyPlay("believer"), p("please play Believer on Spotify"))
+        assertEquals(Command.SpotifyPlay("believer"), p("can you play Believer on Spotify please"))
+        assertEquals(Command.SpotifyPlay("believer"), p("could you play Believer in Spotify"))
         assertEquals(Command.MediaPlay, p("play spotify"))
         assertEquals(Command.MediaPlay, p("play"))
     }

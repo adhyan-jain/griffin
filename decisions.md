@@ -1450,3 +1450,7 @@ Show company, role, and platform for pending assessment records, with their stor
 ### ADR-170. Bind worker finalization to the dispatched claim generation
 
 Worker completion and failure handlers now read the task lease before invoking the engine and carry a valid `X-Griffin-Claim-Generation` header into the repository context. Upgraded claims reject missing, malformed, mismatched, expired, or reassigned generations before completion hooks can run. Legacy generation-zero workers remain compatible. Heartbeat and repository SQL retain their existing fencing checks. No schema change. Shipped in `d9f027a`, Lambda 94 and the worker.
+
+### ADR-171. Broaden deterministic Spotify voice phrasing without APK rollout
+
+Accept polite voice wrappers such as “please play … on Spotify” and “can you play … on Spotify please” in the Android local parser, while keeping generic play commands on the existing media path. This remains zero-inference and preserves the explicit song query. The source and unit cases are committed, but APK installation stays deferred; the targeted Gradle test was blocked before compilation by the installed Android toolchain reporting `26.0.2.1`.
