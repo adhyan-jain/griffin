@@ -738,11 +738,11 @@ Named voice requests such as “play Believer on Spotify” now have a local typ
 
 ### Durable completion progress
 
-Dependency release now commits in the same PostgreSQL transaction as parent completion and the corresponding status events. Shared children are serialized across concurrent parent completions. Remaining completion-effect work includes durable chat publication, proposal creation and recurring follow-ups.
+Dependency release now commits in the same PostgreSQL transaction as parent completion and the corresponding status events. Shared children are serialized across concurrent parent completions. These durable effects are deployed with chat publication and proposal replay; lease-expiry continuation is tracked below.
 
-Recurring tasks: successful completion now persists the next occurrence atomically and deduplicates repeated scheduling by stable successor identity. Remaining durable effects include chat publication, proposals, and follow-ups after permanent failure or expiry.
+Recurring tasks: successful completion and terminal failure now persist the next occurrence atomically and deduplicate by stable successor identity. Expired-lease terminal continuation is implemented and its full-suite result is recorded in the audit; rollout is pending.
 
-Successful background-agent job reports now commit with task completion and use a shared deterministic reply identity. Cross-owner conversation destinations and failed reply writes abort completion. Interactive JJ replies, failed-job notices and proposal replay remain pending durable effects.
+Successful background-agent job reports and grounded interactive JJ replies commit atomically with completion. Cross-owner conversation destinations and failed reply writes abort completion. Terminal failure notices and proposal replay are deployed with those effects.
 
 Terminal background-job failure notices now commit with the failure transition; intermediate retries publish nothing. Proposal publication persists an operation at completion and retries through the scheduler, with stable identities preventing duplicate approvals after partial writes or owner decisions. Interactive JJ turns and notification delivery remain outstanding durable effects.
 
@@ -750,12 +750,12 @@ Quota-waiting tasks now show “Waiting for provider quota to reset” in the we
 
 ### Inference gateway foundation (local, not enabled)
 
-Migration 33 and the provider-neutral gateway implement exact integer reservations, concurrent $15 UTC-month cap enforcement, invocation deduplication, actual settlement and unknown-usage holds under owner RLS. Isolated tests cover a real tenant role and dispatch prevention. The encrypted production snapshot was restored into disposable PostgreSQL, migration 33 applied, and the decrypted database/WAL removed. Pending: production rollout, runtime IAM/model canaries, paid caller migration, alerts and streaming tools. Existing paid paths are not yet governed by this ledger.
+Migration 33 and the provider-neutral gateway implement exact integer reservations, concurrent $15 UTC-month cap enforcement, invocation deduplication, actual settlement and unknown-usage holds under owner RLS. Isolated tests cover a real tenant role and dispatch prevention. The encrypted production snapshot was rehearsed locally, then migration 33 and the disabled gateway/Bedrock adapter shipped to production in Lambda 86. Pending: runtime IAM/model canaries, paid caller migration, alerts and streaming tools. Existing paid paths are not yet governed by this ledger.
 
-Shared chat-store writes now verify destination conversation ownership and reject cross-conversation reuse of a turn ID. Identical retries remain idempotent. This checkout change is pending the next backend release; production remains on the qualified migration-32 build.
+Shared chat-store writes now verify destination conversation ownership and reject cross-conversation reuse of a turn ID. Identical retries remain idempotent. This change shipped with Lambda 86.
 
-Grounded interactive JJ reply publication now has a transactional PostgreSQL path: the task result, assistant turn and per-task checkpoint cleanup commit together. Tests verify another active task’s state survives and injected publication failure rolls back completion. This code remains undeployed pending the production migration and backend rollout.
+Grounded interactive JJ reply publication now has a transactional PostgreSQL path: the task result, assistant turn and per-task checkpoint cleanup commit together. Tests verify another active task’s state survives and injected publication failure rolls back completion. This code shipped in Lambda 86.
 
-Cadence continuation now commits on terminal failure as well as success. Manual resume of an earlier failed occurrence reuses its existing successor, preventing both duplicate routines and an aborted recovered completion. Lease-expiry continuation remains separate work.
+Cadence continuation now commits on terminal failure as well as success. Manual resume of an earlier failed occurrence reuses its existing successor, preventing both duplicate routines and an aborted recovered completion. Lease expiry now uses the same transaction for terminal failure and successor creation; the tested change is pending backend rollout.
 
-Bedrock adapter: text-only CountTokens/Converse implementation and synthetic HTTP tests are complete locally. It remains unconfigured and undeployed. Runtime IAM, supported count target/profile binding, price snapshots, typed tools, streaming, real canaries and caller migration remain open. CI guards direct SDK/HTTP bypasses with an explicit legacy Gemini exception.
+Bedrock adapter: text-only CountTokens/Converse implementation and synthetic HTTP tests shipped in Lambda 86, but it remains unconfigured and disabled. Runtime IAM, supported count target/profile binding, price snapshots, typed tools, streaming, real canaries and caller migration remain open. CI guards direct SDK/HTTP bypasses with an explicit legacy Gemini exception.

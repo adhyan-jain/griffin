@@ -687,41 +687,95 @@ func (r *PostgresTaskRepository) DeleteTaskTree(ctx context.Context, taskID uuid
 
 func (r *PostgresTaskRepository) ReapExpiredLeases(ctx context.Context) (int64, error) {
 	now := time.Now().UTC()
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("begin lease reaper transaction: %w", err)
+	}
+	defer tx.Rollback(ctx)
 	query := `
         WITH expired_intents AS (
             UPDATE tasks SET status='CANCELLED', outcome='blocked',waiting_reason='device_offline',
                 failure_reason='Phone launch expired before dispatch', completed_at=$1, updated_at=$1
             WHERE status='QUEUED' AND input_payload->>'kind'='phone_app_launch' AND deadline_at <= $1
             RETURNING id,user_id
-        ), logged AS (
-            INSERT INTO task_events(task_id,user_id,event_type,message)
-            SELECT id,user_id,'STATUS_CHANGE','Phone launch expired before dispatch' FROM expired_intents
         )
-		UPDATE tasks
-		SET 
-			status = CASE 
-				WHEN input_payload->>'kind' IS DISTINCT FROM 'phone_app_launch' AND retry_count + 1 < max_retries THEN 'RETRYING'::task_status
-				ELSE 'FAILED'::task_status 
-			END,
-			retry_count = retry_count + 1,
-			failure_reason = CASE WHEN input_payload->>'kind'='phone_app_launch' THEN 'Device receipt missing after dispatch' ELSE 'lease expired without heartbeat' END,
-            outcome=CASE WHEN input_payload->>'kind'='phone_app_launch' THEN 'externally_unknown' ELSE outcome END,
-			scheduled_for = $1::timestamptz,
-			completed_at = CASE 
-				WHEN input_payload->>'kind'='phone_app_launch' OR retry_count + 1 >= max_retries THEN $1::timestamptz
-				ELSE NULL 
-			END,
-			leased_by = NULL,
-			lease_expires_at = NULL,
-			updated_at = $1::timestamptz
-		WHERE status = 'RUNNING' 
-		  AND lease_expires_at < $1::timestamptz
+		INSERT INTO task_events(task_id,user_id,event_type,message)
+		SELECT id,user_id,'STATUS_CHANGE','Phone launch expired before dispatch' FROM expired_intents
 	`
-	cmd, err := r.pool.Exec(ctx, query, now)
-	if err != nil {
-		return 0, fmt.Errorf("reap expired leases: %w", err)
+	if _, err := tx.Exec(ctx, query, now); err != nil {
+		return 0, fmt.Errorf("expire queued device intents: %w", err)
 	}
-	return cmd.RowsAffected(), nil
+	rows, err := tx.Query(ctx, `SELECT id, user_id, workspace_id, parent_id, root_id, assigned_agent_id,
+		manager_domain, title, goal, input_payload, output_payload, status, priority, idempotency_key,
+		leased_by, lease_expires_at, retry_count, max_retries, failure_reason, scheduled_for, started_at,
+		completed_at, created_at, updated_at, claim_generation, active_attempt_id, deadline_at, outcome, waiting_reason
+		FROM tasks WHERE status='RUNNING' AND lease_expires_at < $1
+		ORDER BY lease_expires_at, id LIMIT 100 FOR UPDATE SKIP LOCKED`, now)
+	if err != nil {
+		return 0, fmt.Errorf("select expired task leases: %w", err)
+	}
+	var expired []*domain.Task
+	for rows.Next() {
+		task, scanErr := scanTask(rows)
+		if scanErr != nil {
+			rows.Close()
+			return 0, fmt.Errorf("scan expired task lease: %w", scanErr)
+		}
+		expired = append(expired, task)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return 0, fmt.Errorf("read expired task leases: %w", err)
+	}
+	rows.Close()
+
+	repo := NewPostgresTaskRepository(tx)
+	for _, task := range expired {
+		phoneLaunch := domain.PhoneLaunchOf(task) != nil
+		reason := "lease expired without heartbeat"
+		status := domain.TaskStatusRetrying
+		if phoneLaunch {
+			reason = "Device receipt missing after dispatch"
+			status = domain.TaskStatusFailed
+		} else if task.RetryCount+1 >= task.MaxRetries {
+			status = domain.TaskStatusFailed
+		}
+		var completedAt any
+		if status == domain.TaskStatusFailed {
+			completedAt = now
+		}
+		updated, err := scanTask(tx.QueryRow(ctx, `UPDATE tasks SET status=$2::task_status,
+			retry_count=retry_count+1, failure_reason=$3,
+			outcome=CASE WHEN $4 THEN 'externally_unknown' ELSE outcome END,
+			scheduled_for=$5, completed_at=$6, leased_by=NULL, lease_expires_at=NULL, updated_at=$5
+			WHERE id=$1 AND status='RUNNING' RETURNING id, user_id, workspace_id, parent_id, root_id, assigned_agent_id,
+			manager_domain, title, goal, input_payload, output_payload, status, priority, idempotency_key,
+			leased_by, lease_expires_at, retry_count, max_retries, failure_reason, scheduled_for, started_at,
+			completed_at, created_at, updated_at, claim_generation, active_attempt_id, deadline_at, outcome, waiting_reason`,
+			task.ID, status, reason, phoneLaunch, now, completedAt))
+		if err != nil {
+			return 0, fmt.Errorf("mark expired task lease: %w", err)
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO task_events(task_id,user_id,event_type,message,metadata)
+			VALUES($1,$2,'STATUS_CHANGE',$3,jsonb_build_object('previous_status','RUNNING','new_status',$4::text))`,
+			updated.ID, updated.UserID, reason, status); err != nil {
+			return 0, fmt.Errorf("record expired task lease: %w", err)
+		}
+		if status == domain.TaskStatusFailed {
+			if err := repo.publishJob(ctx, updated, domain.FailedJobPublication(updated, reason)); err != nil {
+				return 0, fmt.Errorf("publish expired task failure: %w", err)
+			}
+			if next := domain.NextCadenceTask(updated, now); next != nil {
+				if err := repo.ensureCadenceSuccessor(ctx, updated, next); err != nil {
+					return 0, fmt.Errorf("persist expired cadence successor: %w", err)
+				}
+			}
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return 0, fmt.Errorf("commit lease reaper transaction: %w", err)
+	}
+	return int64(len(expired)), nil
 }
 
 func (r *PostgresTaskRepository) AddDependency(ctx context.Context, taskID, dependsOnID uuid.UUID) error {

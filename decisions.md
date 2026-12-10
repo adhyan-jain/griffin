@@ -1407,7 +1407,7 @@ The trusted grounding layer now returns a separate prepared publication object a
 
 ### ADR-160. Persist cadence continuation on terminal failure and reuse existing successors
 
-The terminal failure transaction now saves a cadence successor with the same deterministic identity used by successful completion. A savepoint contains duplicate insertion so a manually resumed prior occurrence can finish even when its successor already exists. Reuse requires matching owner and predecessor linkage. Intermediate retries create no successor. Expiry-triggered recurrence still needs its own transactional path.
+The terminal failure transaction now saves a cadence successor with the same deterministic identity used by successful completion. A savepoint contains duplicate insertion so a manually resumed prior occurrence can finish even when its successor already exists. Reuse requires matching owner and predecessor linkage. Intermediate retries create no successor. Lease expiry is covered separately in ADR-163.
 
 ### ADR-161. Qualify a counted Bedrock text adapter before runtime enablement
 
@@ -1417,4 +1417,8 @@ CI now rejects direct Bedrock SDK usage and known paid HTTP endpoints outside in
 
 ### ADR-162. Rehearse the inference ledger migration against the encrypted production snapshot
 
-After explicit owner approval, restore the encrypted pre-33 production snapshot into an isolated local PostgreSQL instance, excluding only the unavailable Supabase Vault extension and its data. Confirm all 32 recorded checksums before applying migration 33. The rehearsal produced 33 matching migration checksums, empty ledger tables, and forced row-level security on both tables. The decrypted archive, database, and WAL were removed. This clears the populated local rehearsal gate; production migration 33 and backend deployment remain separate rollout steps.
+After explicit owner approval, restore the encrypted pre-33 production snapshot into an isolated local PostgreSQL instance, excluding only the unavailable Supabase Vault extension and its data. Confirm all 32 recorded checksums before applying migration 33. The rehearsal produced 33 matching migration checksums, empty ledger tables, and forced row-level security on both tables. The decrypted archive, database, and WAL were removed. Production migration 33 then applied after a read-only 32-checksum preflight; both forced-RLS flags and owner policies were verified. The migration, reservation gateway and unconfigured Bedrock adapter shipped in Lambda 86; paid inference remains disabled.
+
+### ADR-163. Persist cadence continuation with expired-lease recovery
+
+The lease reaper processes bounded batches under row locks and skips rows another reaper holds. For each expired lease, status, retry count, failure reason, and a status event commit together. A terminal failure publishes the deterministic background-job notice and creates the cadence successor in that same transaction. Intermediate retries do not create successors. Phone launch expiry retains its externally-unknown/failed semantics, and queued launches past deadline are cancelled before dispatch. The integration regression and full Go suite pass; this change awaits backend rollout.

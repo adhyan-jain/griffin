@@ -32,6 +32,40 @@ func doTick(t *testing.T, h *handlers.SchedulerHandler) (int, handlers.TickRespo
 	return rec.Code, env.Data
 }
 
+func TestExpiredCadenceLeasePersistsOneSuccessor(t *testing.T) {
+	env := SetupTestEnv(t)
+	defer env.Teardown()
+	ctx := context.Background()
+	userID := CreateTestUser(t, env.DB, "expired_cadence@example.com")
+	task, err := env.Engine.CreateTask(ctx, &domain.Task{UserID: userID, Title: "Routine", Goal: "check", MaxRetries: 1, InputPayload: json.RawMessage(`{"cadence":"every 2 hours"}`)}, nil)
+	require.NoError(t, err)
+	_, err = env.TaskRepo.ClaimTaskByID(ctx, task.ID, "worker", time.Minute)
+	require.NoError(t, err)
+	_, err = env.DB.Pool.Exec(ctx, `UPDATE tasks SET lease_expires_at=now()-interval '1 second' WHERE id=$1`, task.ID)
+	require.NoError(t, err)
+
+	count, err := env.Engine.ReapExpiredLeases(ctx)
+	require.NoError(t, err)
+	require.Equal(t, int64(1), count)
+	failed, err := env.TaskRepo.GetTaskByID(ctx, task.ID)
+	require.NoError(t, err)
+	require.Equal(t, domain.TaskStatusFailed, failed.Status)
+
+	expected := domain.NextCadenceTask(task, time.Now().UTC())
+	require.NotNil(t, expected)
+	_, err = env.TaskRepo.GetTaskByID(ctx, expected.ID)
+	require.NoError(t, err)
+	var successors int
+	require.NoError(t, env.DB.Pool.QueryRow(ctx, `SELECT count(*) FROM tasks WHERE input_payload->>'follow_up_of'=$1`, task.ID.String()).Scan(&successors))
+	require.Equal(t, 1, successors)
+
+	_, err = env.DB.Pool.Exec(ctx, `UPDATE tasks SET lease_expires_at=now()-interval '1 second' WHERE id=$1`, task.ID)
+	require.NoError(t, err)
+	countValue, err := env.Engine.ReapExpiredLeases(ctx)
+	require.NoError(t, err)
+	require.Zero(t, countValue, "a replayed reaper pass cannot create a second successor")
+}
+
 // Concurrent ticks + duplicate wake-ups must start the runner exactly once (cooldown).
 func TestSchedulerSafety_ConcurrentTicksStartRunnerOnce(t *testing.T) {
 	env := SetupTestEnv(t)
