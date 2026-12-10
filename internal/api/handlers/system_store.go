@@ -50,6 +50,12 @@ func (s *PostgresSystemStatusStore) WorkerEvidence(ctx context.Context, now time
 	return ev, nil
 }
 
+func (s *PostgresSystemStatusStore) SchedulerEvidence(ctx context.Context, now time.Time) (SchedulerEvidence, error) {
+	var ev SchedulerEvidence
+	err := s.q.QueryRow(ctx, `SELECT max(updated_at) FROM scheduled_operations WHERE updated_at <= $1`, now).Scan(&ev.LastActivity)
+	return ev, err
+}
+
 func (s *PostgresSystemStatusStore) RecentAttempts(ctx context.Context, limit int) ([]ProviderAttempt, error) {
 	rows, err := s.q.Query(ctx, `
 		SELECT status, left(COALESCE(error_message, ''), 500), COALESCE(completed_at, started_at)

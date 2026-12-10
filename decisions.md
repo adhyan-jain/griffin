@@ -1458,3 +1458,6 @@ Accept polite voice wrappers such as “please play … on Spotify” and “can
 ### ADR-172. Persist Spotify playback as a phone-control task
 
 Explicit Spotify song requests from chat now have a deterministic server route that persists an owner-scoped `phone_control` task with the song query and `phone_apps` requirement. Android handles the new `spotify_play` action through the existing media-search intent and returns a claim-generation-bound receipt; the task becomes `verified` only for that receipt. The Go route/domain tests pass. The backend route and APK must be released together; neither is deployed in this change because APK installation remains deferred.
+### ADR-173. Derive scheduler health from durable activity
+
+The authenticated system-status endpoint now reports scheduler health from the latest owner-scoped `scheduled_operations.updated_at` observed at request time. No activity remains `unknown`; activity within five minutes is `ok`; older activity is `degraded`. The probe is optional at the handler boundary so existing in-memory stores remain compatible, and it adds no migration or scheduler side effect. This is source-complete and awaits the next backend rollout.

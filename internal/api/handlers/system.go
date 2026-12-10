@@ -28,6 +28,7 @@ const (
 	DBDegradedLatency        = 500 * time.Millisecond // ping slower than this => degraded
 	WorkerHeartbeatFresh     = 2 * time.Minute        // lease/heartbeat/attempt activity this recent => worker ok
 	WorkerQueueStaleAfter    = 5 * time.Minute        // queued work older than this with no worker progress => unhealthy
+	SchedulerFreshAfter      = 5 * time.Minute        // a scheduled operation changed this recently => scheduler activity
 	ProviderFailureStreak    = 3                      // consecutive non-auth, non-timeout failures => degraded
 	probeTimeout             = 2 * time.Second        // per-probe context timeout
 	runnerProbeTimeout       = 3 * time.Second
@@ -58,6 +59,10 @@ type WorkerEvidence struct {
 	OldestQueuedAt *time.Time
 }
 
+type SchedulerEvidence struct {
+	LastActivity *time.Time
+}
+
 // ProviderAttempt is one recent finished attempt (newest first), without task identifiers.
 type ProviderAttempt struct {
 	Status  string // COMPLETED, FAILED, TIMED_OUT
@@ -70,6 +75,10 @@ type ProviderAttempt struct {
 type SystemStatusStore interface {
 	WorkerEvidence(ctx context.Context, now time.Time) (WorkerEvidence, error)
 	RecentAttempts(ctx context.Context, limit int) ([]ProviderAttempt, error)
+}
+
+type schedulerStatusStore interface {
+	SchedulerEvidence(context.Context, time.Time) (SchedulerEvidence, error)
 }
 
 // DBPinger is satisfied by *database.DB.
@@ -114,8 +123,7 @@ func (h *SystemHandler) GetStatus(w http.ResponseWriter, r *http.Request) {
 	now := h.now()
 	var mu sync.Mutex
 	comps := map[string]ComponentStatus{
-		"api": {State: StateOK, Evidence: "this API process answered the request", ObservedAt: stamp(now)},
-		// TODO(system_heartbeats): persist scheduler heartbeats and derive state from their age.
+		"api":       {State: StateOK, Evidence: "this API process answered the request", ObservedAt: stamp(now)},
 		"scheduler": unknownStatus(schedulerNoEvidenceLabel),
 	}
 	set := func(name string, c ComponentStatus) {
@@ -152,8 +160,35 @@ func (h *SystemHandler) GetStatus(w http.ResponseWriter, r *http.Request) {
 	wg.Wait()
 	safe("worker", func() ComponentStatus { return h.probeWorker(r.Context(), now, runnerState) })
 	safe("provider", func() ComponentStatus { return h.probeProvider(r.Context()) })
+	if s, ok := h.store.(schedulerStatusStore); ok {
+		safe("scheduler", func() ComponentStatus { return h.probeScheduler(r.Context(), now, s) })
+	}
 
 	httputil.JSON(w, http.StatusOK, SystemStatusResponse{GeneratedAt: now.UTC().Format(time.RFC3339), Components: comps})
+}
+
+func (h *SystemHandler) probeScheduler(parent context.Context, now time.Time, store schedulerStatusStore) ComponentStatus {
+	ctx, cancel := context.WithTimeout(parent, probeTimeout)
+	defer cancel()
+	ev, err := store.SchedulerEvidence(ctx, now)
+	if err != nil {
+		return unknownStatus("scheduler evidence query failed: " + shortErr(err))
+	}
+	return DeriveScheduler(ev, now)
+}
+
+func DeriveScheduler(ev SchedulerEvidence, now time.Time) ComponentStatus {
+	if ev.LastActivity == nil {
+		return unknownStatus("no scheduled-operation activity observed")
+	}
+	age := now.Sub(*ev.LastActivity)
+	if age < 0 {
+		age = 0
+	}
+	if age <= SchedulerFreshAfter {
+		return ComponentStatus{StateOK, fmt.Sprintf("scheduled-operation activity %s ago", age.Round(time.Second)), stamp(*ev.LastActivity)}
+	}
+	return ComponentStatus{StateDegraded, fmt.Sprintf("last scheduled-operation activity %s ago", age.Round(time.Second)), stamp(*ev.LastActivity)}
 }
 
 func (h *SystemHandler) probeDatabase(parent context.Context) ComponentStatus {

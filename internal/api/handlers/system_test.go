@@ -87,6 +87,20 @@ func TestDeriveRunner(t *testing.T) {
 	}
 }
 
+func TestDeriveScheduler(t *testing.T) {
+	if got := DeriveScheduler(SchedulerEvidence{}, t0); got.State != StateUnknown {
+		t.Fatalf("empty scheduler evidence: got %s", got.State)
+	}
+	fresh := t0.Add(-time.Minute)
+	if got := DeriveScheduler(SchedulerEvidence{LastActivity: &fresh}, t0); got.State != StateOK {
+		t.Fatalf("fresh scheduler evidence: got %s", got.State)
+	}
+	old := t0.Add(-SchedulerFreshAfter - time.Second)
+	if got := DeriveScheduler(SchedulerEvidence{LastActivity: &old}, t0); got.State != StateDegraded {
+		t.Fatalf("old scheduler evidence: got %s", got.State)
+	}
+}
+
 func TestDeriveWorker(t *testing.T) {
 	stale := WorkerQueueStaleAfter + time.Minute
 	cases := []struct {
