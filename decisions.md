@@ -1441,4 +1441,4 @@ Add an authenticated, read-only `GET /api/v1/brief/shadow` endpoint backed by th
 
 ### ADR-168. Ground the priorities section in open high-priority tasks
 
-Populate the morning snapshot's priorities section with the current owner's open `CRITICAL_P0` and `HIGH_P1` tasks. Always label this source partial because priorities outside Griffin's task list are not observed; record a successful read timestamp even when the scoped task set is empty. This uses existing task data and adds no migration or write path. Local Go build passes; rollout is pending.
+Populate the morning snapshot's priorities section with the current owner's open `CRITICAL_P0` and `HIGH_P1` tasks. Always label this source partial because priorities outside Griffin's task list are not observed; record a successful read timestamp even when the scoped task set is empty. This uses existing task data and adds no migration or write path. Shipped in `e76f1fc`, Lambda 92 and the worker; Vercel reported success.
