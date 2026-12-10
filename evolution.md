@@ -398,3 +398,5 @@ Lease expiry previously handled retry exhaustion but skipped the routine's next 
 The separate stale-device sweep also had an update-then-callback gap. It now locks bounded batches and persists `blocked/device_offline`, the status event, terminal notice, and cadence successor in one transaction. JJ plan reconciliation stays after commit and is idempotent. The path shipped in Lambda 89 after the full Go suite passed.
 
 The read-only production audit found no morning shadow operation rows and the Lambda flag was unset. Enabled only `MORNING_BRIEF_SHADOW_ENABLED`, preserving the other function settings and using a RevisionId fence. The flag is confirmed after Lambda 89; the database was unreachable during the first post-enable observation check, so no production run is claimed yet.
+
+The inference-boundary gate previously allowed any package to import the legacy Gemini client, despite documenting it as an exception. It now inventories the 23 existing production importers and rejects new ones. The gate's fixture and the repository check pass; moving those named callsites behind the budget gateway remains pending.

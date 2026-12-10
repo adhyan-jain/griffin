@@ -14,6 +14,36 @@ import (
 	"strings"
 )
 
+const legacyGeminiImport = "github.com/griffin/core/internal/provider/gemini"
+
+// Existing Gemini callsites are a migration inventory, not permission for new callers.
+// Remove an entry when that package is moved behind internal/inference.
+var legacyGeminiCallers = map[string]struct{}{
+	"cmd/eval_chat/main.go":                 {},
+	"cmd/griffin-devstub/main.go":           {},
+	"cmd/griffin-host/browser.go":           {},
+	"cmd/griffin-host/linkedin.go":          {},
+	"cmd/griffin-server/agent_wiring.go":    {},
+	"cmd/griffin-server/main.go":            {},
+	"cmd/linkedin_scroll/main.go":           {},
+	"internal/agent/agent.go":               {},
+	"internal/agent/jobs.go":                {},
+	"internal/agent/loop.go":                {},
+	"internal/agent/registry.go":            {},
+	"internal/agent/tool_api.go":            {},
+	"internal/api/handlers/approvals.go":    {},
+	"internal/api/handlers/voice.go":        {},
+	"internal/hands/browser/decider.go":     {},
+	"internal/hands/linkedin/classify.go":   {},
+	"internal/hands/linkedin/tracker.go":    {},
+	"internal/research/router.go":           {},
+	"internal/service/community_reply.go":   {},
+	"internal/service/dynamic_planner.go":   {},
+	"internal/service/intent_classifier.go": {},
+	"internal/service/outreach_drafter.go":  {},
+	"internal/service/spoken.go":            {},
+}
+
 func violations(root string) ([]string, error) {
 	var failures []string
 	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
@@ -42,6 +72,15 @@ func violations(root string) ([]string, error) {
 		tree, err := parser.ParseFile(files, path, nil, 0)
 		if err != nil {
 			return err
+		}
+		for _, imported := range tree.Imports {
+			importPath, err := strconv.Unquote(imported.Path.Value)
+			if err != nil || importPath != legacyGeminiImport {
+				continue
+			}
+			if _, allowed := legacyGeminiCallers[relative]; !allowed {
+				failures = append(failures, fmt.Sprintf("%s:%d: new Gemini inference callers must use internal/inference; migrate or explicitly inventory the legacy caller", relative, files.Position(imported.Pos()).Line))
+			}
 		}
 		fail := func(position token.Pos, reason string) {
 			failures = append(failures, fmt.Sprintf("%s:%d: %s", relative, files.Position(position).Line, reason))
@@ -90,5 +129,5 @@ func main() {
 	if len(failures) > 0 {
 		os.Exit(1)
 	}
-	fmt.Println("Inference boundary check passed (legacy Gemini client remains an explicit migration exception).")
+	fmt.Printf("Inference boundary check passed (%d inventoried legacy Gemini callsites remain).\n", len(legacyGeminiCallers))
 }

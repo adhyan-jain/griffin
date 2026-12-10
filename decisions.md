@@ -1413,7 +1413,7 @@ The terminal failure transaction now saves a cadence successor with the same det
 
 Add a text-only Converse adapter using the pinned AWS SDK. A configured foundation-model CountTokens target must match the selected inference profile and pass an account-specific canary. Counting denial, unsupported counting or missing counts fail before inference. Count and Converse use identical system/messages. Requests reject unknown fields and enforce a positive bounded output cap; supported routes can explicitly select medium effort. Disable SDK inference retries so one reservation funds one external attempt. Missing usage or unexpected cache billing remains unknown; truncated or non-text output cannot report successful completion, but known usage still settles. No production registry or caller enables this adapter yet. AWS documents token counting as uncharged and model-specific: [CountTokens](https://docs.aws.amazon.com/bedrock/latest/APIReference/API_runtime_CountTokens.html), [token-count guide](https://docs.aws.amazon.com/bedrock/latest/userguide/count-tokens.html).
 
-CI now rejects direct Bedrock SDK usage and known paid HTTP endpoints outside internal/inference. The existing Gemini client remains a named migration exception; indirect calls through it are not yet governed by the new ledger. CI explicitly initializes the local test schema and runs packages sequentially to prevent shared test-database initialization races.
+CI rejects direct Bedrock SDK usage and known paid HTTP endpoints outside internal/inference. The existing Gemini client remains a migration exception with an explicit caller inventory; CI rejects imports from any new package. Those existing calls are not yet governed by the ledger. CI explicitly initializes the local test schema and runs packages sequentially to prevent shared test-database initialization races.
 
 ### ADR-162. Rehearse the inference ledger migration against the encrypted production snapshot
 
@@ -1430,3 +1430,7 @@ When a step waits past the device window without ever starting, select and lock 
 ### ADR-165. Start collecting morning shadow snapshots without changing delivery
 
 The live Lambda's API Gateway integration targets the unqualified function, so its environment controls scheduler ticks. Enable only `MORNING_BRIEF_SHADOW_ENABLED=true`, preserving all other environment values under a RevisionId fence. The shadow has no sender and records a distinct `brief_morning_shadow` operation; existing delivery remains separate. The flag is enabled. The first persisted production observation has not yet been confirmed because the current environment cannot reach the database.
+
+### ADR-166. Require an inventory entry for every legacy Gemini caller
+
+Keep existing Gemini callsites operational during gradual gateway migration, but have CI fail when a new production package imports `internal/provider/gemini`. The 23 current importing files are individually listed in `cmd/check-inference-boundary`; remove entries as callers move behind `internal/inference`. This narrows the existing exception without falsely claiming legacy spend is already governed.
