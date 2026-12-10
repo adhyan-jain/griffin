@@ -1465,3 +1465,5 @@ The authenticated system-status endpoint now reports scheduler health from the l
 ### ADR-174. Make Spotify playback intent tolerant across app versions
 
 The Android Spotify action now tries the package-bound media-search intent, then Android's resolver, then Spotify's `spotify:search:` URI. This handles Spotify builds that do not register the package-bound action while preserving the explicit song query. The response remains honest that playback itself is not confirmed; APK installation remains deferred.
+
+The non-Spotify worker backlog was activated separately: commit `6623578` was packaged and installed on the authorized EC2 worker without changing the API Lambda or the deferred APK-coupled route. The worker checksum and service health were verified by the deployment script.

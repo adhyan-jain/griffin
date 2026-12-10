@@ -153,6 +153,8 @@ The next local roadmap increment makes scheduler health evidence-based: `/api/v1
 
 The Android Spotify action has also been hardened with resolver and `spotify:search:` fallbacks for app-version differences. It is source-only until the APK release window; playback remains explicitly unconfirmed.
 
+The worker was replaced from commit `6623578` without changing Lambda: archive SHA-256 `d07e95e49791d61adb420ca2a7bb766ba3732f2863e45e7358af27105f99b797`; EC2 checksum verification passed and the service reported `WORKER_OK` at `Thu 2026-12-10 12:36:15 UTC`. This activates worker-side roadmap capabilities already present in source while keeping the Spotify backend/APK release coupled.
+
 The lease reaper persists a cadence successor together with terminal lease expiry, status event, and failed-job notice. Its focused expiry-cadence regression and full sequential Go suite passed against disposable PostgreSQL. It shipped in Lambda 87 as recorded below. A follow-up changes the attempt trigger's provisional timeout classification to `UNKNOWN`, leaves usage/provider fields intact, and records `ATTEMPT_RECONCILED`; host fencing/reaper tests and the full Go suite passed. It shipped in Lambda 88 as recorded below.
 
 The stale-device sweep previously committed failure before the application scheduled cadence continuation. The checkout now commits `blocked/device_offline`, its event, terminal notice, and cadence successor together, while JJ-plan reconciliation remains post-commit. Existing and new device-wait PostgreSQL regressions passed; this shipped in Lambda 89 below.
