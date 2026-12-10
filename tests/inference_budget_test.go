@@ -112,8 +112,10 @@ func TestInferenceGatewayReservesBeforeDispatchAndReconciles(t *testing.T) {
 	_, err := gateway.Run(ctx, request)
 	require.NoError(t, err)
 	require.Equal(t, 1, provider.calls)
-	_, err = gateway.Run(ctx, request)
-	require.ErrorIs(t, err, inference.ErrInvocationAlreadyReserved)
+	// Migration 37: a settled success is replayed from storage, never dispatched (or billed) twice.
+	replayed, err := gateway.Run(ctx, request)
+	require.NoError(t, err)
+	require.JSONEq(t, `{"response":"fixture"}`, string(replayed.Output))
 	require.Equal(t, 1, provider.calls)
 	var status string
 	var actual int64

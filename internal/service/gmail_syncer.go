@@ -24,14 +24,22 @@ type SyncResult struct {
 	MessagesSynced   int                        `json:"messages_synced"`
 	AssessmentsFound []*domain.AssessmentRecord `json:"assessments_found"`
 	RecruiterReplies int                        `json:"recruiter_replies"`
+	NextCursor       string                     `json:"next_cursor,omitempty"`
+}
+
+type GmailSyncState interface {
+	BeginSync(context.Context, uuid.UUID, string, uuid.UUID, time.Time) error
+	RecordSyncSuccess(context.Context, uuid.UUID, string, uuid.UUID, time.Time, int, string) error
+	RecordSyncFailure(context.Context, uuid.UUID, string, uuid.UUID, time.Time, string) error
+	SyncCursor(context.Context, uuid.UUID, string) (string, error)
 }
 
 // GmailSyncer handles incremental synchronization, thread assembly, and recruiter assessment parsing.
 type GmailSyncer struct {
 	InboxRepo *repository.InboxRepository
-	Events    *repository.InboundEventRepository
 	Triage    *InboundTriageService
 	Tasks     repository.TaskRepository
+	SyncState GmailSyncState
 	Logger    *slog.Logger
 	Now       func() time.Time
 }
@@ -50,16 +58,59 @@ func (s *GmailSyncer) log() *slog.Logger {
 	return slog.Default()
 }
 
+func (s *GmailSyncer) CurrentCursor(ctx context.Context, userID uuid.UUID) (string, error) {
+	if s == nil || s.SyncState == nil {
+		return "", fmt.Errorf("gmail sync cursor storage is not configured")
+	}
+	return s.SyncState.SyncCursor(ctx, userID, "gmail")
+}
+
 // ProcessMessages inspects synchronized emails, stores them, and extracts actionable assessments & deadlines.
 func (s *GmailSyncer) ProcessMessages(ctx context.Context, userID uuid.UUID, messages []domain.EmailMessage) (*SyncResult, error) {
-	res := &SyncResult{}
+	return s.ProcessMessagesWithCursor(ctx, userID, messages, "")
+}
+
+// ProcessMessagesWithCursor stores the provider's next cursor in the same request
+// transaction as the canonical message and assessment writes. A failed batch
+// therefore cannot advance the source position past uncommitted data.
+func (s *GmailSyncer) ProcessMessagesWithCursor(ctx context.Context, userID uuid.UUID, messages []domain.EmailMessage, nextCursor string) (res *SyncResult, retErr error) {
+	if len(nextCursor) > 1024 || strings.ContainsAny(nextCursor, "\x00\r\n") {
+		return nil, fmt.Errorf("gmail sync: invalid history cursor")
+	}
+	res = &SyncResult{}
+	if s.InboxRepo == nil {
+		return nil, fmt.Errorf("gmail sync unavailable: inbox repository is not configured")
+	}
+	if s.SyncState != nil {
+		attemptID, startedAt := uuid.New(), s.now().UTC()
+		if err := s.SyncState.BeginSync(ctx, userID, "gmail", attemptID, startedAt); err != nil {
+			return nil, fmt.Errorf("gmail sync: record attempt start: %w", err)
+		}
+		defer func() {
+			var err error
+			if retErr != nil {
+				failCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+				err = s.SyncState.RecordSyncFailure(failCtx, userID, "gmail", attemptID, s.now().UTC(), "sync_failed")
+				cancel()
+			} else {
+				err = s.SyncState.RecordSyncSuccess(ctx, userID, "gmail", attemptID, s.now().UTC(), res.MessagesSynced, nextCursor)
+			}
+			if err != nil {
+				if retErr == nil {
+					retErr = fmt.Errorf("gmail sync: record result: %w", err)
+					res = nil
+				} else {
+					retErr = fmt.Errorf("%w (also failed to record connector sync status: %v)", retErr, err)
+				}
+			}
+		}()
+	}
+	res.NextCursor = nextCursor
 
 	for _, msg := range messages {
 		// 1. Store email in email_threads
-		if s.InboxRepo != nil {
-			if err := s.InboxRepo.StoreEmailMessage(ctx, userID, &msg); err != nil {
-				s.log().Warn("failed to store email message", "id", msg.ID, "error", err)
-			}
+		if err := s.InboxRepo.StoreEmailMessage(ctx, userID, &msg); err != nil {
+			return nil, fmt.Errorf("gmail sync: persist message %q: %w", msg.ID, err)
 		}
 		res.MessagesSynced++
 
@@ -97,39 +148,34 @@ func (s *GmailSyncer) ProcessMessages(ctx context.Context, userID uuid.UUID, mes
 				UpdatedAt: s.now(),
 			}
 
-			// Store in assessments table
-			if s.InboxRepo != nil {
-				if err := s.InboxRepo.CreateAssessment(ctx, record); err != nil {
-					s.log().Warn("failed to create assessment record", "error", err)
-				}
+			// Upsert the event and linked assessment in one transaction, with
+			// the source message ID making a partial-sync retry idempotent.
+			payloadMap := map[string]any{
+				"message_id":  msg.ID,
+				"company":     company,
+				"platform":    platform,
+				"test_url":    record.TestURL,
+				"deadline":    deadline,
+				"subject":     msg.Subject,
+				"sender":      msg.Sender,
+				"received_at": msg.ReceivedAt,
 			}
-
-			// Create actionable inbound event for Morning Agenda Brief and alerts
-			if s.Events != nil {
-				payloadMap := map[string]any{
-					"company":     company,
-					"platform":    platform,
-					"test_url":    record.TestURL,
-					"deadline":    deadline,
-					"subject":     msg.Subject,
-					"sender":      msg.Sender,
-					"received_at": msg.ReceivedAt,
-				}
-				pBytes, _ := json.Marshal(payloadMap)
-				ev := &domain.InboundEvent{
-					UserID:       userID,
-					Source:       "gmail_sync",
-					PackageName:  "com.google.android.gm",
-					Category:     domain.CategoryOpportunity,
-					Title:        fmt.Sprintf("Assessment: %s (%s)", company, platform),
-					Text:         fmt.Sprintf("Technical assessment received for %s on %s. Due: %v", company, platform, deadline),
-					Actionable:   true,
-					TriageAction: "agenda_add",
-					Payload:      pBytes,
-					CreatedAt:    s.now(),
-				}
-				_ = s.Events.Create(ctx, ev)
-				record.InboundEventID = &ev.ID
+			pBytes, _ := json.Marshal(payloadMap)
+			ev := &domain.InboundEvent{
+				UserID:       userID,
+				Source:       "gmail_sync",
+				SourceRef:    msg.ID,
+				PackageName:  "com.google.android.gm",
+				Category:     domain.CategoryOpportunity,
+				Title:        fmt.Sprintf("Assessment: %s (%s)", company, platform),
+				Text:         fmt.Sprintf("Technical assessment received for %s on %s. Due: %v", company, platform, deadline),
+				Actionable:   true,
+				TriageAction: "agenda_add",
+				Payload:      pBytes,
+				CreatedAt:    s.now(),
+			}
+			if err := s.InboxRepo.CreateAssessmentFromEvent(ctx, ev, record); err != nil {
+				return nil, fmt.Errorf("gmail sync: persist assessment and event from message %q: %w", msg.ID, err)
 			}
 
 			res.AssessmentsFound = append(res.AssessmentsFound, record)

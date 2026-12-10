@@ -61,7 +61,10 @@ export default function BriefPage() {
                   <Badge variant="outline">{section.state}</Badge>
                 </div>
                 <p className="mt-1 text-xs text-muted-foreground">{section.coverage}</p>
-                {section.items.length ? <ul className="mt-3 space-y-2 text-sm">{section.items.map((item) => <li key={item.id} className="border-l-2 pl-3">{item.text}</li>)}</ul> : <p className="mt-3 text-sm text-muted-foreground">No items recorded.</p>}
+                {section.observed_at && <p className="mt-1 text-xs text-muted-foreground">Observed at {new Date(section.observed_at).toLocaleString()}.</p>}
+                {section.last_verified_at && <p className="mt-1 text-xs text-muted-foreground">Coverage verified at {new Date(section.last_verified_at).toLocaleString()}.</p>}
+                {section.unavailable_reason && <p className="mt-2 text-xs text-amber-700 dark:text-amber-300">Source note: {section.unavailable_reason.replaceAll("_", " ")}.</p>}
+                {section.items.length ? <ul className="mt-3 space-y-2 text-sm">{section.items.map((item) => <li key={item.id} className="border-l-2 pl-3">{item.text}</li>)}</ul> : <p className="mt-3 text-sm text-muted-foreground">{section.state === "confirmed_empty" ? "Confirmed empty for the coverage shown above." : "No items were returned; this does not confirm the source is empty."}</p>}
               </article>
             ))}
           </div> : <EmptyState icon={<Sunrise />} title="Run saved without section details" description="The latest saved run did not include a section list." />}

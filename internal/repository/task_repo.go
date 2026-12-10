@@ -25,9 +25,12 @@ type TaskFilter struct {
 	ParentID      *uuid.UUID
 	// Archived lists only archived tasks; the default lists only tasks that are not archived. A list of one
 	// task's subtasks (ParentID) is not filtered, so an archived task still shows its subtasks.
-	Archived bool
-	Limit    int
-	Offset   int
+	Archived        bool
+	Limit           int
+	Offset          int
+	Summary         bool
+	BeforeCreatedAt *time.Time
+	BeforeID        *uuid.UUID
 }
 
 // DependencyOutput is the result of a completed prerequisite task.
@@ -239,7 +242,13 @@ func (r *PostgresTaskRepository) ListTasks(ctx context.Context, filter TaskFilte
 	query := `
 		SELECT 
 			id, user_id, workspace_id, parent_id, root_id, assigned_agent_id,
-			manager_domain, title, goal, input_payload, output_payload,
+			manager_domain, title, goal,
+			CASE WHEN $8::boolean THEN jsonb_strip_nulls(jsonb_build_object(
+				'kind',input_payload->'kind','cadence',input_payload->'cadence',
+				'risk',input_payload->'risk','risk_tier',input_payload->'risk_tier','effect',input_payload->'effect',
+				'requires_approval',input_payload->'requires_approval','draft_only',input_payload->'draft_only',
+				'requires_hands',input_payload->'requires_hands')) ELSE input_payload END,
+			CASE WHEN $8::boolean THEN NULL::jsonb ELSE output_payload END,
 			status, priority, idempotency_key, leased_by, lease_expires_at,
 			retry_count, max_retries, failure_reason, scheduled_for, started_at, completed_at,
 			created_at, updated_at, claim_generation, active_attempt_id, deadline_at, outcome, waiting_reason
@@ -249,7 +258,8 @@ func (r *PostgresTaskRepository) ListTasks(ctx context.Context, filter TaskFilte
 		  AND ($3::varchar IS NULL OR manager_domain = $3)
 		  AND ($4::uuid IS NULL OR parent_id = $4)
 		  AND ($4::uuid IS NOT NULL OR (archived_at IS NOT NULL) = $7::boolean)
-		ORDER BY created_at DESC
+		  AND ($9::timestamptz IS NULL OR (created_at,id) < ($9::timestamptz,$10::uuid))
+		ORDER BY created_at DESC, id DESC
 		LIMIT $5 OFFSET $6
 	`
 	limit := filter.Limit
@@ -257,7 +267,7 @@ func (r *PostgresTaskRepository) ListTasks(ctx context.Context, filter TaskFilte
 		limit = 50
 	}
 
-	rows, err := r.pool.Query(ctx, query, filter.UserID, filter.Status, filter.ManagerDomain, filter.ParentID, limit, filter.Offset, filter.Archived)
+	rows, err := r.pool.Query(ctx, query, filter.UserID, filter.Status, filter.ManagerDomain, filter.ParentID, limit, filter.Offset, filter.Archived, filter.Summary, filter.BeforeCreatedAt, filter.BeforeID)
 	if err != nil {
 		return nil, fmt.Errorf("list tasks query: %w", err)
 	}
@@ -442,9 +452,11 @@ func (r *PostgresTaskRepository) completeTask(ctx context.Context, taskID uuid.U
 		WITH completed AS (UPDATE tasks
 		SET 
 			status = 'COMPLETED',
-            outcome=CASE WHEN input_payload->>'kind'='phone_app_launch' OR
-                              (input_payload->>'kind'='phone_control' AND input_payload->'phone_control'->>'action'='spotify_play')
-                         THEN 'verified' ELSE outcome END,
+		    outcome=CASE WHEN input_payload->>'kind'='phone_app_launch' OR
+		                      (input_payload->>'kind'='phone_control' AND input_payload->'phone_control'->>'action'='spotify_play')
+		                 THEN 'verified'
+		                 WHEN input_payload ? 'linkedin_scan' THEN 'partial'
+		                 ELSE outcome END,
             waiting_reason=NULL,
 			output_payload = $1,
 			completed_at = $2,
@@ -490,6 +502,27 @@ func (r *PostgresTaskRepository) completeTask(ctx context.Context, taskID uuid.U
 	completed, err := NewPostgresTaskRepository(tx).GetTaskByID(ctx, taskID)
 	if err != nil {
 		return err
+	}
+	// Queue only task families with a post-commit integration. Ordinary task
+	// completions do not need permanent no-op outbox rows.
+	_, _, isAlumniDM := domain.AlumniDMOf(completed.Title)
+	submitCompany, _ := domain.SubmitOf(completed.InputPayload)
+	needsCompletionEffect := isAlumniDM || submitCompany != "" ||
+		(domain.IsApplyTask(completed.InputPayload) && domain.PostingNotFound(domain.OutputText(output)))
+	if needsCompletionEffect {
+		effectPayload, err := json.Marshal(map[string]any{
+			"task_id": taskID, "user_id": completed.UserID, "title": completed.Title,
+			"input": completed.InputPayload, "output": output,
+		})
+		if err != nil {
+			return fmt.Errorf("encode completion effect: %w", err)
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO task_completion_effects
+			(task_id,user_id,effect_key,effect_type,payload)
+			VALUES($1,$2,'task_completed','task_completed',$3::jsonb)
+			ON CONFLICT(task_id,effect_key) DO NOTHING`, taskID, completed.UserID, effectPayload); err != nil {
+			return fmt.Errorf("record completion effect: %w", err)
+		}
 	}
 	if publication != nil {
 		if !domain.IsJJTurn(completed) || publication.ConversationID == uuid.Nil || publication.ID != uuid.NewSHA1(uuid.NameSpaceOID, []byte("jj-turn-result:"+taskID.String())) {
@@ -1038,6 +1071,63 @@ func (r *PostgresTaskRepository) GetEventsAfterSeq(ctx context.Context, taskID u
 		e.Metadata = metaRaw
 		e.Payload = payloadRaw
 		events = append(events, &e)
+	}
+	return events, rows.Err()
+}
+
+// GetEventsBeforeSeq returns one page of older events in chronological order.
+func (r *PostgresTaskRepository) GetEventsBeforeSeq(ctx context.Context, taskID uuid.UUID, beforeSeq int64, limit int) ([]*domain.TaskEvent, error) {
+	if limit <= 0 || limit > 500 {
+		limit = 200
+	}
+	rows, err := r.pool.Query(ctx, `SELECT id, seq, user_id, task_id, COALESCE(event_type,''), COALESCE(kind,''), COALESCE(message,''), '{}'::jsonb, '{}'::jsonb, created_at
+		FROM task_events WHERE task_id=$1 AND seq<$2 ORDER BY seq DESC LIMIT $3`, taskID, beforeSeq, limit)
+	if err != nil {
+		return nil, fmt.Errorf("get events before seq: %w", err)
+	}
+	defer rows.Close()
+	events, err := scanTaskEvents(rows)
+	if err != nil {
+		return nil, err
+	}
+	for i, j := 0, len(events)-1; i < j; i, j = i+1, j-1 {
+		events[i], events[j] = events[j], events[i]
+	}
+	return events, nil
+}
+
+// GetRecentEvents returns the newest bounded event page in chronological order.
+func (r *PostgresTaskRepository) GetRecentEvents(ctx context.Context, taskID uuid.UUID, limit int) ([]*domain.TaskEvent, error) {
+	if limit <= 0 || limit > 500 {
+		limit = 200
+	}
+	rows, err := r.pool.Query(ctx, `SELECT id, seq, user_id, task_id, COALESCE(event_type,''), COALESCE(kind,''), COALESCE(message,''), '{}'::jsonb, '{}'::jsonb, created_at
+		FROM task_events WHERE task_id=$1 ORDER BY seq DESC LIMIT $2`, taskID, limit)
+	if err != nil {
+		return nil, fmt.Errorf("get recent events: %w", err)
+	}
+	defer rows.Close()
+	events, err := scanTaskEvents(rows)
+	if err != nil {
+		return nil, err
+	}
+	for i, j := 0, len(events)-1; i < j; i, j = i+1, j-1 {
+		events[i], events[j] = events[j], events[i]
+	}
+	return events, nil
+}
+
+func scanTaskEvents(rows pgx.Rows) ([]*domain.TaskEvent, error) {
+	var events []*domain.TaskEvent
+	for rows.Next() {
+		var event domain.TaskEvent
+		var metaRaw, payloadRaw []byte
+		if err := rows.Scan(&event.ID, &event.Seq, &event.UserID, &event.TaskID, &event.EventType, &event.Kind, &event.Message, &metaRaw, &payloadRaw, &event.CreatedAt); err != nil {
+			return nil, err
+		}
+		event.Metadata = metaRaw
+		event.Payload = payloadRaw
+		events = append(events, &event)
 	}
 	return events, rows.Err()
 }

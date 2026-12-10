@@ -1467,3 +1467,121 @@ The authenticated system-status endpoint now reports scheduler health from the l
 The Android Spotify action now tries the package-bound media-search intent, then Android's resolver, then Spotify's `spotify:search:` URI. This handles Spotify builds that do not register the package-bound action while preserving the explicit song query. The response remains honest that playback itself is not confirmed; APK installation remains deferred.
 
 The non-Spotify worker backlog was activated separately: commit `6623578` was packaged and installed on the authorized EC2 worker without changing the API Lambda or the deferred APK-coupled route. The worker checksum and service health were verified by the deployment script.
+### ADR-175. Record task completion effects transactionally and replay them
+
+Migration 34 adds an owner-scoped completion-effects outbox with stable per-task keys, bounded leases, retry scheduling, dead-letter state, and generation plus expiry fencing against stale processors. The PostgreSQL completion transaction writes a `task_completed` effect with the committed task and output snapshot only for task families that have post-commit tracker effects. Worker loops drain due effects and reclaim expired leases. The dispatcher claims one effect immediately before processing it, avoiding expired leases at the tail of a sequential batch; it uses the committed snapshot rather than rereading mutable task fields and renews a lease every 30 seconds during an integration call. If renewal fails, it cancels the handler context and will not acknowledge the stale generation. Submitted-application, alumni-message, and missing-posting tracker updates persist a stable task marker in the same tracker document update; retries recognize the marker after a crash between the object write and outbox acknowledgment. A missing expected tracker row returns an error rather than being counted as success. Migration and production integration verification remain open; concurrent object-store writes still need compare-and-swap semantics.
+### ADR-176. Validate cookie borrowing against canonical domain labels
+
+Cookie borrowing accepts only bounded ASCII domain names with non-empty DNS labels and no IP literals. SQLite matching covers the exact bare host, its dot-prefixed cookie form, and true dot-boundary subdomains. This prevents malformed suffixes and lookalike names from broadening which authenticated cookies are copied.
+### ADR-177. Report registered-device liveness independently
+
+The authenticated system-status endpoint now derives a `devices` component from the caller's registered hosts. A device counts online only when unpaused, unrevoked, and seen within the 45-second host protocol window. No registration is unknown; registered but stale or paused devices are degraded. The query returns only aggregate counts and latest check-in time, under the owner's existing RLS scope.
+
+The same response exposes `tools`, `coding`, and `connectors` rather than omitting them. Tool registry construction is now reported as partial evidence (degraded) when definitions are registered; per-tool runtime health remains unprobed. Coding stays unknown until an executor probe exists. Connector state is measured from sync observations when migration 36 is applied, and otherwise remains unknown. Database, storage, and runner remain the independently measured infrastructure components.
+
+The Settings status list includes all four new component names (`devices`, `tools`, `coding`, `connectors`); its overall indicator therefore remains unknown while any required probe lacks evidence.
+### ADR-178. Fail Gmail sync when durable writes fail
+
+Gmail message sync no longer logs and ignores failures to persist an email, assessment, or assessment event. Missing required repositories and write errors now fail the sync call, so a caller cannot report a complete sync after losing canonical data. Message upsert remains safe on retry; assessment/event writes are now atomic and deduplicated by source message.
+### ADR-179. Make Gmail assessment ingestion idempotent across retries
+
+Migration 35 adds a stable `(owner, source, source_ref)` key for inbound events and a unique assessment link per inbound event. Gmail uses the message ID as that source key, then atomically upserts the event and its linked assessment in one transaction. A retry after email storage reuses the same records instead of creating duplicate or unlinked assessment alerts. Existing email-message upsert remains keyed by owner and message ID. Production migration and connector canary remain pending.
+### ADR-180. Allow explicit hard resource limits for sandboxed commands
+
+The bubblewrap command contract accepts CPU time, address-space memory, process-count, file-size, and open-file limits through `prlimit`. When any limit is requested and `prlimit` is absent, command creation fails closed. The host sandbox self-test now runs its isolation probes with bounded values for every limit, so a host cannot report a passing sandbox self-test without the limiter. Callers must also provide a context deadline for wall-clock control. Wiring limits into a production coding-job profile and qualifying disk quotas remain separate work.
+
+### ADR-181. Show task outcome and wait reason on task details
+
+The task detail page now surfaces persisted `outcome` and `waiting_reason` fields in the “Now” panel. Externally unknown actions are labeled as unconfirmed rather than successful; absent fields remain absent instead of being inferred from the task status. This exposes existing backend evidence while evidence references, workflow checkpoints, and cost details remain future API work.
+
+### ADR-182. Persist owner-scoped connector sync health
+
+Migration 36 adds one RLS-protected latest-sync row per owner and source, including an opaque attempt ID, durable source cursor, running/succeeded/failed state, last success, and item count. `GET /api/v1/inbox/sync-state` returns the owner's Gmail cursor; `POST /api/v1/inbox/sync` accepts the next cursor with a message batch. The cursor advances in the same request transaction as canonical message/assessment writes, so failed batches cannot advance past uncommitted data. Gmail starts and failures are committed in a separate owner-identity transaction so rollback does not erase failure health. Older overlapping attempts cannot overwrite a newer attempt. System status derives connector health from this evidence; no observed sync remains unknown, a failed sync is degraded/down, and success older than 24 hours is degraded. This records ingestion processing health, not OAuth validity or mailbox coverage; the external fetcher still owns Gmail history expiry and backfill.
+
+### ADR-183. Report tool registration separately from tool runtime health
+
+The system-status handler receives the validated tool count from the already constructed chat agent. A non-empty registry reports degraded with the count and an explicit statement that individual runtime health is not measured; an absent registry stays unknown and an empty registry is down. Building tools remains independent from enabling the Gemini model, so deterministic and external-action definitions can exist while model inference is unavailable. This is startup registration evidence only, not a claim that every tool can execute.
+
+### ADR-184. Expose immediate LinkedIn feed scanning as a distinct agent tool
+
+The registered agent tool `scan_linkedin_feed` queues an immediate, bounded, read-only feed scan; `schedule_linkedin_scan` remains the recurring routine tool. This separates the common voice request (“scroll LinkedIn now”) from a request to create a daily schedule. The task requires the browser host capability and the host enforces LinkedIn read permission, uses the signed-in laptop browser first with the phone as fallback, and returns verified candidate posts in the task result when classification is configured. Candidate results do not update canonical lists. Scrolling can run without a classifier and reports unverified counts. It does not grant or perform likes, comments, follows, messages, connections, or applications. Queueing is implemented locally; it does not prove the owner’s host is online or LinkedIn is signed in.
+
+### ADR-185. Route tool-using JJ chat through the budgeted Bedrock gateway when enabled
+
+`BEDROCK_CHAT_ENABLED` selects global Claude Sonnet 5.5 in the agent path; it remains false by default until the Lambda role has narrowly scoped permissions and a real synthetic tool-call canary succeeds. The adapter supports typed Converse tools and preserves Bedrock tool IDs and signed reasoning blocks across turns. It counts the exact model input with Bedrock Mantle `CountTokens` (runtime `CountTokens` is not assumed available for a cross-region-only foundation model), then reserves the maximum output cost under the $15 owner-month cap in an independent forced-RLS transaction before inference. Provider failure does not fall back to unmetered Gemini. Standard global prices are pinned in a dated price version and must be reviewed before changing the model or profile. AWS credential discovery returned `NoCredentials` in this workspace, so no IAM policy was attached or live call attempted. The scoped policy template is `docs/FINAL_IAM_POLICIES/F-bedrock-chat-runtime.json`.
+
+### ADR-186. Replay successfully settled inference responses by invocation ID
+
+Migration 37 adds an optional JSON result to each inference reservation, constrained to settled rows. When the Bedrock gateway sees the same deterministic invocation again, it returns the stored provider result instead of redispatching. Usage settlement and result persistence are one transaction. Failed, truncated, or unmetered responses are never cached; their reservation remains settled without a replayable answer or held as unknown. This requires migration 37 before enabling Bedrock, and migration/production rehearsal remain pending.
+
+### ADR-187. Keep Bedrock disabled until the runtime and schema can pass a canary
+
+The configured `axiom-dev` profile confirms the global Claude Sonnet 5.5 inference profile is active in `ap-south-1`. The `griffin-bootstrap` identity successfully added the uniquely named, narrowly scoped `GriffinBedrockChatRuntime20261210` inline policy to the API Lambda role, but cannot read it back, list Lambda functions, or list CodeBuild projects. The API Lambda's current `BEDROCK_CHAT_ENABLED` value is unset. Migration 37 is unrehearsed. Keep Bedrock disabled until the code and migration are deployed, the role policy is verified from an authorized view, the flag is enabled, and a budgeted tool-call canary succeeds. Model availability and policy attachment alone do not mean Griffin is connected.
+
+### ADR-188. Route clear LinkedIn scroll requests directly to the browser task
+
+An affirmative owner request such as “scroll LinkedIn” bypasses the generic JJ brain route and model tool selection, then invokes the registered `scan_linkedin_feed` tool. The deterministic path works with inference unavailable and does not summarize through a model. It creates the same bounded, read-only, browser-permission-gated scan task and carries the API idempotency key through to task creation. A signed-in host can scroll without `GEMINI_API_KEY`; candidate classification and extraction remain unavailable in that case, and the task reports an unverified count rather than importing data. Informational, negated, and scheduled requests are excluded. Laptop scan errors can fall back to the phone within the original scan time budget. End-to-end execution still needs an online host and signed-in LinkedIn session.
+
+### ADR-189. Preserve section-level failures in morning shadow snapshots
+
+Each of the six morning snapshot queries now yields its own section result. A query or row-read failure marks that section unavailable and records a stable reason while the other sections are still captured. Successful sections record `observed_at`; `last_verified_at` is reserved for authoritative source coverage. Empty results from sources with unknown coverage remain unavailable with `coverage_unknown`; they are not reported as confirmed empty. Only a source with authoritative coverage may be verified or confirmed empty. If every query fails, the snapshot outcome is `blocked`; if any source is read but coverage is incomplete, it is `partial`. The `/brief` page explains the difference between no items returned and confirmed empty. This is source/build verified only; production shadow observations remain the acceptance evidence.
+
+### ADR-190. Fail morning delivery when inbound-event evidence cannot be read
+
+The delivered brief now treats inbound-event query, row-scan, iteration, and stored-link decoding errors as source failures. `BuildPhase` returns the error, so the durable delivery operation retries rather than sending a partial brief that looks empty. Empty data is only reported when the query completed successfully. This protects the normal notification path from silent omission; per-section states remain available in the separate morning shadow view.
+
+### ADR-191. Mark time-bounded LinkedIn scans partial on task completion
+
+A LinkedIn feed scan only observes a bounded portion of a signed-in feed, and it can lack a classifier or extractor. Completing the scroll therefore records task outcome `partial`, even when the browser action itself returned successfully. It never claims that the feed is exhaustive or empty. Browser failure remains a failed task. This gives the task timeline an honest outcome independent of its transport status.
+
+### ADR-192. Hand immediate LinkedIn voice requests to the deterministic scan route
+
+`POST /api/v1/voice/turn` recognizes the same affirmative immediate LinkedIn scan intent as JJ chat and returns an objective handoff before invoking the fast voice model. The caller then posts the request to JJ chat, whose direct intent route queues `scan_linkedin_feed`. This preserves the voice endpoint's no-action boundary while preventing the conversational fast model from swallowing “scroll LinkedIn” as small talk. The scan remains bounded, read-only, and host-permission gated.
+
+### ADR-193. Require an available Sonnet agreement and working Mantle counter before Bedrock enablement
+
+The account-specific read-only check found the global Sonnet 5.5 inference profile `ACTIVE` but `GetFoundationModelAvailability.agreementAvailability.status=NOT_AVAILABLE`. Bedrock Runtime `CountTokens` rejects Sonnet 5.5 as unsupported, while the required uncharged Mantle token-count request returned HTTP 404 with `model does not exist`. These are separate from profile activation and policy attachment. Keep `BEDROCK_CHAT_ENABLED` false until model access is available, Mantle token counting succeeds under the intended runtime identity, the database schema is verified, and a budgeted tool-round-trip canary passes. AWS documents the Mantle count route and the meaning of `NOT_AVAILABLE`: https://docs.aws.amazon.com/bedrock/latest/userguide/count-tokens.html and https://docs.aws.amazon.com/bedrock/latest/userguide/model-access.html.
+
+### ADR-194. Keep LinkedIn feed scans operational when internship extraction is unavailable
+
+LinkedIn extraction is optional and independent from feed scrolling/classification. When no extractor is configured, the scan returns its bounded report and verified job posts are not converted into internship candidates; it does not panic or write shared lists. This preserves the read-only scroll capability while honestly withholding candidate extraction.
+
+### ADR-195. Reuse chat idempotency keys when retrying a turn
+
+The web chat creates one idempotency key when a user submits a turn, retains it through manual retry, and restores it from the persisted user turn after reload. A new user turn still receives a fresh key; existing callers may supply their own stable key.
+
+### ADR-196. Persist retry identity with owner chat turns
+
+Migration 38 adds an optional idempotency key to `agent_turns`. The authenticated chat-history endpoint returns the key with the owner's user turn; the web UI restores it when reconstructing a conversation. Both the queued-brain and direct-agent routes check for an existing task before creating work. Thus an ambiguous response followed by reload and retry reuses the original task key and does not rerun its tools. Older turns without a stored key retain the existing fallback behavior.
+
+### ADR-197. Require third-party model agreement before Bedrock activation
+
+The source tree already routes tool-using JJ chat through the metered Bedrock Converse gateway when `BEDROCK_CHAT_ENABLED=true`, with no Gemini fallback. A fresh read-only AWS check on 2026-12-10 found the production Lambda active but the flag unset, and Claude Sonnet 5.5 `agreementAvailability=NOT_AVAILABLE` (`entitlementAvailability=AVAILABLE`). This is a third-party model; first use can accept its provider EULA and initiate a Marketplace subscription. Do not invoke it or enable the Lambda until the account owner accepts the model terms and the required migration, runtime counter, IAM, and budgeted tool-call canary gates pass. The API identity has the scoped invoke/count policy attached per ADR-187; this check did not re-verify that policy's contents.
+
+### ADR-198. Do not report an unobserved LinkedIn feed as a completed scan
+
+The laptop feed scroller could see no recognized posts, observe the same empty page three times, and return success. That did not distinguish an empty feed from a sign-in wall or a changed LinkedIn layout. It now returns `ErrFeedNotObserved` when the scan observes zero feed posts, including after the configured scan duration. The phone fallback can still run after the laptop reports this condition. If neither route observes the feed, the host fails the task with a recovery hint rather than presenting an empty successful scan. A bounded scan that observed posts remains `partial` because the feed window is not exhaustive.
+
+### ADR-199. Page task lists and omit large payloads from routine refreshes
+
+The dashboard and Tasks page polled up to 100 and 200 full task records every ten seconds, including input and output JSON that those list views do not render. Task list API calls now support a compact representation containing only task-kind metadata, bounded page sizes, and stable keyset pagination by `(created_at,id)`. The Tasks page starts with 50 rows and loads older rows on demand; the dashboard requests 20 compact rows and polls every 30 seconds. Full payloads remain available on task details and are fetched only when the owner explicitly runs a task again. This reduces routine response volume while preserving the full task endpoint for existing clients.
+
+### ADR-200. Bound Research history refreshes and page older runs
+
+The Research workspace fetched up to 20 complete run records, including report text, findings, and resumable state, every four seconds. It now retrieves eight compact summaries per refresh, fetches full details only for the selected run, refreshes at 15 seconds, and requests older pages only when selected. The API uses a stable `(created_at,id)` cursor; the detail route remains unchanged. This reduces request frequency and history volume while keeping active selected-run evidence refreshes available.
+
+### ADR-201. Count and page approval lists without downloading every action payload
+
+The dashboard loaded every pending approval, including potentially large action payloads, solely to display a count. A new owner-scoped count endpoint uses SQL `COUNT(*)`; the dashboard now reads that small result instead of the full approval list. The review page now loads 50 full-detail approvals at a time, polls every 30 seconds, and fetches older rows on demand using a stable `(created_at,id)` cursor. Full payloads remain available for decisions on the rows currently loaded. Production timing remains unmeasured.
+
+### ADR-202. Bound Outreach refresh payloads and collapse campaign count queries
+
+The General Outreach view refreshed every eight seconds, downloading up to 2,000 full target records for the selected campaign. Its campaign summary also issued one aggregate count query per campaign. The view now refreshes every 30 seconds, retrieves 50 targets filtered to the selected status tab, and loads older targets on demand using `(updated_at,id)` keyset pagination. Campaign metadata and per-status counts now come from one aggregate query. Existing unpaged API behavior remains available to other callers. Production latency is not yet measured.
+
+### ADR-203. Load task activity by bounded pages and sequence deltas
+
+An active task detail refresh reloaded its entire event history, including payload metadata, on every activity poll. The page now opens with the newest 200 compact event summaries, fetches earlier history in 200-row pages on request, and requests only events after the latest sequence during active refreshes. Existing full-history reads remain available for other API callers. This reduces repeat transfer and initial history size for the task detail view; production latency is not yet measured.
+
+### ADR-204. Bedrock chat uses global Nova 2 Lite, not Claude Sonnet 5.5
+
+The owner's AWS account cannot use Sonnet 5.5; Nova 2 Lite works. The approved profile is now `global.amazon.nova-2-lite-v1:0` (ACTIVE in `ap-south-1`). Nova 2 has no `CountTokens` operation (both the base model and the global profile return "does not support counting tokens"), so the adapter uses `PayloadByteCounter`, a strict upper bound (JSON bytes; a token is never under one byte). It over-reserves but cannot under-reserve, and settlement still uses reported usage. Anthropic's `outputConfig.effort` is not sent. Output stays bounded in three places: Converse `MaxTokens` (1500 for chat), the gateway model cap (4096), and a gateway rejection when reported output exceeds the request limit; the reservation is charged at the full output cap. Prices are reserved at the higher of two published figures ($0.33 in / $2.75 out per 1M) until the AWS pricing page is confirmed. The Mantle counter and Sonnet defaults are no longer wired. The runtime IAM policy file now grants only Nova 2 Lite invoke. Source-only: the Lambda role's earlier inline policy still names Sonnet, the flag stays off, and no inference or canary has run.

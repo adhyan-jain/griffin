@@ -30,6 +30,7 @@ const FILTERS = [
   { value: "archived", label: "Archived" },
 ] as const;
 type Filter = (typeof FILTERS)[number]["value"];
+const TASK_PAGE_SIZE = 50;
 
 
 
@@ -40,6 +41,11 @@ const when = (iso: string) => {
   return `${day}, ${time}`;
 };
 const newest = (a: Task, b: Task) => Date.parse(b.created_at) - Date.parse(a.created_at);
+const mergeTaskPage = (current: Task[] | null, incoming: Task[]) => {
+  const byID = new Map((current ?? []).map((task) => [task.id, task]));
+  for (const task of incoming) byID.set(task.id, task);
+  return [...byID.values()].sort(newest);
+};
 
 const matches = (t: Task, f: Filter) =>
   f === "all" ||
@@ -64,17 +70,26 @@ export default function TasksPage() {
   const [busy, setBusy] = useState(false);
   const [showSystem, setShowSystem] = useState(false);
   const [routinesOpen, setRoutinesOpen] = useState(false);
+  const [hasMoreTasks, setHasMoreTasks] = useState(false);
+  const [hasMoreArchived, setHasMoreArchived] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
 
 
   const { refresh } = usePolling(
     async (signal) => {
-      setTasks(await api.listTasks({ limit: 200 }, { signal }));
+      const page = await api.listTasks({ limit: TASK_PAGE_SIZE, summary: true }, { signal });
+      setTasks((current) => mergeTaskPage(current, page));
+      if (!tasks || tasks.length < TASK_PAGE_SIZE) setHasMoreTasks(page.length === TASK_PAGE_SIZE);
       // The archive is only fetched while its tab is open.
-      if (filter === "archived") setArchivedTasks(await api.listTasks({ archived: true, limit: 200 }, { signal }));
+      if (filter === "archived") {
+        const archivedPage = await api.listTasks({ archived: true, limit: TASK_PAGE_SIZE, summary: true }, { signal });
+        setArchivedTasks((current) => mergeTaskPage(current, archivedPage));
+        if (!archivedTasks || archivedTasks.length < TASK_PAGE_SIZE) setHasMoreArchived(archivedPage.length === TASK_PAGE_SIZE);
+      }
       setError(null);
     },
     {
-      intervalMs: 10000,
+      intervalMs: 30000,
       onError: (e) => {
         setError(e instanceof Error ? e.message : "Could not load tasks.");
         setTasks((prev) => prev ?? []);
@@ -90,6 +105,31 @@ export default function TasksPage() {
 
   const showingArchive = filter === "archived";
   const loaded = showingArchive ? archivedTasks : tasks;
+  const hasMore = showingArchive ? hasMoreArchived : hasMoreTasks;
+  const loadMore = async () => {
+    if (loadingMore || !loaded?.length) return;
+    const last = loaded[loaded.length - 1];
+    setLoadingMore(true);
+    try {
+      const page = await api.listTasks({
+        archived: showingArchive,
+        limit: TASK_PAGE_SIZE,
+        summary: true,
+        before: { createdAt: last.created_at, id: last.id },
+      });
+      if (showingArchive) {
+        setArchivedTasks((current) => mergeTaskPage(current, page));
+        setHasMoreArchived(page.length === TASK_PAGE_SIZE);
+      } else {
+        setTasks((current) => mergeTaskPage(current, page));
+        setHasMoreTasks(page.length === TASK_PAGE_SIZE);
+      }
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Could not load more tasks.");
+    } finally {
+      setLoadingMore(false);
+    }
+  };
   const { rows, subtaskCount, systemCount } = useMemo(() => {
     const all = (showingArchive ? archivedTasks : tasks) ?? [];
     const counts = new Map<string, number>();
@@ -294,7 +334,7 @@ export default function TasksPage() {
             (selecting ? (
               <div className="flex items-center gap-1">
                 <Button variant="ghost" className="h-11" onClick={() => setSelected(new Set(rows.map((t) => t.id)))}>
-                  Select all
+                  Select loaded
                 </Button>
                 <Button variant="ghost" size="icon" className="size-11" aria-label="Exit selection" onClick={exitSelect}>
                   <X />
@@ -340,7 +380,9 @@ export default function TasksPage() {
               showingArchive && !hasAny
                 ? "Finished tasks you archive, and old minor ones, are kept here until you delete them."
                 : hasAny
-                ? filter === "done" && period !== "all"
+                ? query.trim() && hasMore
+                  ? "No match in the loaded tasks. Load more to search older tasks."
+                  : filter === "done" && period !== "all"
                   ? "Nothing finished in that window. Try a longer one."
                   : "Try another filter or search."
                 : "Nothing yet. Ask JJ for something."
@@ -367,6 +409,14 @@ export default function TasksPage() {
                 onToggle={toggle}
               />
             ))}
+          </div>
+        )}
+
+        {loaded && hasMore && (
+          <div className="flex justify-center py-2">
+            <Button variant="outline" className="h-11" disabled={loadingMore} onClick={() => void loadMore()}>
+              {loadingMore ? "Loading..." : `Load ${TASK_PAGE_SIZE} more tasks`}
+            </Button>
           </div>
         )}
 

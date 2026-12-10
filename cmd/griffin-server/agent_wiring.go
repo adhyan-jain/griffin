@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"errors"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -13,6 +15,8 @@ import (
 	"github.com/griffin/core/internal/database"
 	"github.com/griffin/core/internal/domain"
 	"github.com/griffin/core/internal/hands/web"
+	"github.com/griffin/core/internal/inference"
+	"github.com/griffin/core/internal/inference/bedrock"
 	"github.com/griffin/core/internal/policy"
 	"github.com/griffin/core/internal/provider/gemini"
 	"github.com/griffin/core/internal/repository"
@@ -23,7 +27,7 @@ import (
 // buildChatAgent registers execution tools even when inline inference is unavailable.
 // External agent actions run from the engine's approval hook, so they execute only what the owner approved.
 func buildChatAgent(cfg *config.Config, repoDB database.Querier, engine *service.TaskEngine, approvalRepo repository.ApprovalRepository,
-	schedules repository.ScheduleRepository, reminders *service.Reminders, profiles *repository.OwnerProfileRepository, store *storage.StorageService, listings *repository.OpportunityRepository, extras chatExtras, permMemory *policy.Memory) handlers.ChatAgent {
+	schedules repository.ScheduleRepository, reminders *service.Reminders, profiles *repository.OwnerProfileRepository, store *storage.StorageService, listings *repository.OpportunityRepository, extras chatExtras, permMemory *policy.Memory, userTxs ...*database.UserTxManager) handlers.ChatAgent {
 	pg := agent.NewPGStore(repoDB)
 	deps := agent.Deps{
 		Tasks: engine, Routines: schedules, Reminders: reminders,
@@ -94,21 +98,77 @@ func buildChatAgent(cfg *config.Config, repoDB database.Querier, engine *service
 			return p.ContextBlock()
 		},
 	}
-	if strings.TrimSpace(cfg.GeminiAPIKey) == "" {
+	if cfg.BedrockChatEnabled {
+		a.NoProviderFallback = true
+		var userTx *database.UserTxManager
+		if len(userTxs) > 0 {
+			userTx = userTxs[0]
+		}
+		model, err := newBedrockChatModel(cfg, repoDB, userTx)
+		if err != nil {
+			slog.Default().Error("Bedrock chat enabled but could not be initialized", "error", err)
+			return a
+		}
+		a.Model = model
+		a.Summarize = bedrockSummarizer(model)
 		return a
 	}
-	model := &gemini.Client{APIKey: cfg.GeminiAPIKey, Model: cfg.GeminiAgentModel, MaxOutputTokens: 1500, Fallback: gemini.DefaultFallbackModel}
-	summariser := &gemini.Client{APIKey: cfg.GeminiAPIKey, Model: gemini.DefaultModel, MaxOutputTokens: 400}
-	a.Model = agent.GeminiModel{Client: model}
-	a.Summarize = func(ctx context.Context, previous string, turns []agent.Turn) (string, error) {
+	if strings.TrimSpace(cfg.GeminiAPIKey) != "" {
+		model := &gemini.Client{APIKey: cfg.GeminiAPIKey, Model: cfg.GeminiAgentModel, MaxOutputTokens: 1500, Fallback: gemini.DefaultFallbackModel}
+		summariser := &gemini.Client{APIKey: cfg.GeminiAPIKey, Model: gemini.DefaultModel, MaxOutputTokens: 400}
+		a.Model = agent.GeminiModel{Client: model}
+		a.Summarize = func(ctx context.Context, previous string, turns []agent.Turn) (string, error) {
+			var b strings.Builder
+			for _, t := range turns {
+				b.WriteString(t.Role + ": " + t.Text + "\n")
+			}
+			return summariser.Chat(ctx, "Update the running summary of a conversation between the owner and JJ. Keep names, decisions, open questions and ids the owner cares about; drop small talk. Reply with the new summary only, under 150 words.",
+				[]gemini.Turn{{Role: "user", Text: "Previous summary:\n" + previous + "\n\nNew messages:\n" + b.String()}})
+		}
+	}
+	return a
+}
+
+func newBedrockChatModel(cfg *config.Config, repoDB database.Querier, userTx *database.UserTxManager) (agent.Model, error) {
+	const (
+		approvedModelID = "global.amazon.nova-2-lite-v1:0"
+		modelKey        = "bedrock:global.amazon.nova-2-lite-v1:0:standard-2026-12"
+	)
+	if repoDB == nil || userTx == nil || cfg.BedrockModelID != approvedModelID || cfg.BedrockCountModelID != "" || cfg.BedrockEffort != "" {
+		return nil, errors.New("Bedrock chat requires the approved global Nova 2 Lite profile with no count-model or effort override, database, and isolated RLS transactions")
+	}
+	provider, err := bedrock.NewAgentAdapter(context.Background(), cfg.AWSRegion, approvedModelID, "", "")
+	if err != nil {
+		return nil, err
+	}
+	gateway := &inference.Gateway{
+		Budget: repository.NewInferenceBudget(repoDB, userTx),
+		Models: map[string]inference.Model{
+			modelKey: {
+				Provider:       provider,
+				Price:          inference.Price{Version: "global-standard-2026-12", InputMicroUSDPerMillion: 330_000, OutputMicroUSDPerMillion: 2_750_000},
+				MaxInputTokens: 200_000, MaxOutputTokens: 4096,
+			},
+		},
+	}
+	return bedrock.AgentModel{Gateway: gateway, Model: modelKey, MaxOutputTokens: 1500}, nil
+}
+
+func bedrockSummarizer(model agent.Model) func(context.Context, string, []agent.Turn) (string, error) {
+	return func(ctx context.Context, previous string, turns []agent.Turn) (string, error) {
+		if len(turns) == 0 {
+			return previous, nil
+		}
 		var b strings.Builder
 		for _, t := range turns {
 			b.WriteString(t.Role + ": " + t.Text + "\n")
 		}
-		return summariser.Chat(ctx, "Update the running summary of a conversation between the owner and JJ. Keep names, decisions, open questions and ids the owner cares about; drop small talk. Reply with the new summary only, under 150 words.",
-			[]gemini.Turn{{Role: "user", Text: "Previous summary:\n" + previous + "\n\nNew messages:\n" + b.String()}})
+		ctx = inference.WithIdentity(ctx, turns[0].UserID, uuid.New(), turns[0].ConversationID)
+		reply, err := model.Generate(ctx,
+			"Update the running summary of a conversation between the owner and JJ. Keep names, decisions, open questions and ids the owner cares about; drop small talk. Reply with the new summary only, under 150 words.",
+			[]gemini.Content{{Role: "user", Parts: []gemini.Part{{Text: "Previous summary:\n" + previous + "\n\nNew messages:\n" + b.String()}}}}, nil)
+		return reply.Text, err
 	}
-	return a
 }
 
 // chatApprovals joins the approval list (a repository) and the decision (the engine) for the agent's tools.

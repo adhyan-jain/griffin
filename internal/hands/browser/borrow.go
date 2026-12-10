@@ -2,6 +2,7 @@ package browser
 
 import (
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -10,6 +11,18 @@ import (
 )
 
 var hostSuffixRe = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]*$`)
+
+func validCookieHost(host string) bool {
+	if len(host) == 0 || len(host) > 253 || !hostSuffixRe.MatchString(host) || net.ParseIP(host) != nil {
+		return false
+	}
+	for _, label := range strings.Split(host, ".") {
+		if len(label) == 0 || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
+			return false
+		}
+	}
+	return true
+}
 
 // cookieDB is where a Chrome profile keeps its cookies (newer Chrome: Network/Cookies, older: Cookies).
 func cookieDB(profile string) (string, error) {
@@ -31,10 +44,13 @@ func BorrowCookies(srcProfile, dstProfile string, hostSuffixes []string) (int, e
 	}
 	var conds []string
 	for _, h := range hostSuffixes {
-		if !hostSuffixRe.MatchString(h) {
+		if !validCookieHost(h) {
 			return 0, fmt.Errorf("refusing odd site name %q", h)
 		}
-		conds = append(conds, fmt.Sprintf("(host_key = '%s' OR host_key LIKE '%%.%s')", h, h))
+		// Cookies use both bare and dot-prefixed host keys. The leading-dot
+		// boundary avoids borrowing cookies from lookalike suffixes such as
+		// notlinkedin.com or linkedin.com.attacker.example.
+		conds = append(conds, fmt.Sprintf("(host_key = '%s' OR host_key = '.%s' OR host_key LIKE '%%.%s')", h, h, h))
 	}
 	where := strings.Join(conds, " OR ")
 	src, err := cookieDB(srcProfile)

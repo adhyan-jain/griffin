@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -53,6 +54,56 @@ func (h *ApprovalHandler) ListApprovals(w http.ResponseWriter, r *http.Request) 
 		st := domain.ApprovalStatus(s)
 		status = &st
 	}
+	pageRequested := r.URL.Query().Get("limit") != "" || r.URL.Query().Get("before") != "" || r.URL.Query().Get("before_id") != ""
+	if pageRequested {
+		limit := 50
+		if raw := r.URL.Query().Get("limit"); raw != "" {
+			parsed, parseErr := strconv.Atoi(raw)
+			if parseErr != nil || parsed < 1 {
+				http.Error(w, "invalid approval page limit", http.StatusBadRequest)
+				return
+			}
+			limit = min(parsed, 100)
+		}
+		var before *time.Time
+		var beforeID *uuid.UUID
+		if raw := r.URL.Query().Get("before"); raw != "" {
+			at, parseErr := time.Parse(time.RFC3339Nano, raw)
+			if parseErr != nil {
+				http.Error(w, "invalid before timestamp", http.StatusBadRequest)
+				return
+			}
+			id, parseErr := uuid.Parse(r.URL.Query().Get("before_id"))
+			if parseErr != nil {
+				http.Error(w, "invalid before approval id", http.StatusBadRequest)
+				return
+			}
+			before, beforeID = &at, &id
+		} else if r.URL.Query().Get("before_id") != "" {
+			http.Error(w, "before_id requires before timestamp", http.StatusBadRequest)
+			return
+		}
+		pager, ok := h.approvalRepo.(interface {
+			ListApprovalsBefore(context.Context, uuid.UUID, *domain.ApprovalStatus, int, *time.Time, *uuid.UUID) ([]*domain.Approval, error)
+		})
+		if !ok {
+			if before != nil {
+				http.Error(w, "approval pagination is unavailable", http.StatusNotImplemented)
+				return
+			}
+		} else {
+			approvals, err := pager.ListApprovalsBefore(r.Context(), userID, status, limit, before, beforeID)
+			if err != nil {
+				httputil.ErrorJSON(w, err)
+				return
+			}
+			if approvals == nil {
+				approvals = []*domain.Approval{}
+			}
+			httputil.JSON(w, http.StatusOK, approvals)
+			return
+		}
+	}
 
 	approvals, err := h.approvalRepo.ListApprovals(r.Context(), userID, status)
 	if err != nil {
@@ -64,6 +115,32 @@ func (h *ApprovalHandler) ListApprovals(w http.ResponseWriter, r *http.Request) 
 	}
 
 	httputil.JSON(w, http.StatusOK, approvals)
+}
+
+func (h *ApprovalHandler) CountApprovals(w http.ResponseWriter, r *http.Request) {
+	userID, err := middleware.GetUserID(r.Context())
+	if err != nil {
+		httputil.ErrorJSON(w, domain.ErrUnauthorized)
+		return
+	}
+	var status *domain.ApprovalStatus
+	if raw := r.URL.Query().Get("status"); raw != "" {
+		value := domain.ApprovalStatus(raw)
+		status = &value
+	}
+	counter, ok := h.approvalRepo.(interface {
+		CountApprovals(context.Context, uuid.UUID, *domain.ApprovalStatus) (int64, error)
+	})
+	if !ok {
+		http.Error(w, "approval counts are unavailable", http.StatusNotImplemented)
+		return
+	}
+	count, err := counter.CountApprovals(r.Context(), userID, status)
+	if err != nil {
+		httputil.ErrorJSON(w, err)
+		return
+	}
+	httputil.JSON(w, http.StatusOK, map[string]int64{"count": count})
 }
 
 type RespondApprovalRequest struct {

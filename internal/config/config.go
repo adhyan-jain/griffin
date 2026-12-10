@@ -44,6 +44,10 @@ type Config struct {
 	GeminiAPIKey        string // fast voice model key; empty disables the fast path (chat then waits for the worker)
 	GeminiModel         string // default gemini-flash-lite-latest
 	GeminiAgentModel    string // the chat agent model (function calling); default gemini-flash-latest
+	BedrockChatEnabled  bool   // routes tool-using JJ chat through the budgeted Bedrock gateway when enabled
+	BedrockModelID      string // qualified Bedrock inference profile; default global Amazon Nova 2 Lite
+	BedrockCountModelID string // optional foundation model ID for the Bedrock Mantle token counter (Claude only); empty uses a byte upper bound
+	BedrockEffort       string // medium is the only enabled reasoning effort
 	MorningBriefShadow  bool
 	HostsEnabled        bool // Host API for laptop/phone hosts (ADR-074); off until the owner turns it on
 	ClaudeBinary        string
@@ -164,6 +168,10 @@ func Load() (*Config, error) {
 		GeminiAPIKey:                    getEnv("GEMINI_API_KEY", ""),
 		GeminiModel:                     getEnv("GEMINI_MODEL", ""),
 		GeminiAgentModel:                getEnv("GEMINI_AGENT_MODEL", "gemini-flash-latest"),
+		BedrockChatEnabled:              getEnvAsBool("BEDROCK_CHAT_ENABLED", false),
+		BedrockModelID:                  getEnv("BEDROCK_MODEL_ID", "global.amazon.nova-2-lite-v1:0"),
+		BedrockCountModelID:             getEnv("BEDROCK_COUNT_MODEL_ID", ""),
+		BedrockEffort:                   getEnv("BEDROCK_EFFORT", ""),
 		ClaudeBinary:                    getEnv("CLAUDE_BINARY", "claude"),
 		GitHubLogin:                     getEnv("GITHUB_LOGIN", ""),
 		AlumniGraduationCutoff:          getEnvAsInt("ALUMNI_GRADUATION_CUTOFF", 2022),

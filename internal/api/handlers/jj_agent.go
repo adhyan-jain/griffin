@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -45,13 +46,40 @@ func agentWants(req JJMessageRequest, message string) bool {
 // runAgent answers the message with the agent and reports whether it did. On an agent error it logs and returns
 // false so the old path handles the message unchanged. The origin is OwnerChat: it is the owner's own message.
 func (h *JJChatHandler) runAgent(w http.ResponseWriter, r *http.Request, userID, conversationID uuid.UUID, message, managerName string, req JJMessageRequest, history []chatTurn) bool {
+	if req.IdempotencyKey != nil && h.tasks != nil {
+		if existing, err := h.tasks.GetTaskByIdempotencyKey(r.Context(), userID, *req.IdempotencyKey); err == nil {
+			h.writeDuplicate(w, existing, conversationID)
+			return true
+		} else if !errors.Is(err, domain.ErrNotFound) {
+			httputil.ErrorJSON(w, err)
+			return true
+		}
+	}
+	if agent.LinkedInScanRequest(message) {
+		recorder, ok := h.agent.(interface {
+			RecordUserTurnWithIdempotency(context.Context, uuid.UUID, uuid.UUID, string, *string) (uuid.UUID, error)
+		})
+		if !ok {
+			http.Error(w, "LinkedIn scan cannot persist its retry identity; no scan was started", http.StatusServiceUnavailable)
+			return true
+		}
+		if _, err := recorder.RecordUserTurnWithIdempotency(r.Context(), userID, conversationID, message, req.IdempotencyKey); err != nil {
+			slog.Error("jj chat: could not persist LinkedIn scan retry identity", "user_id", userID, "error", err)
+			http.Error(w, "LinkedIn scan could not be safely queued; no scan was started", http.StatusServiceUnavailable)
+			return true
+		}
+	}
 	var client []agent.HistoryTurn
 	for _, t := range history {
 		client = append(client, agent.HistoryTurn{Role: t.Role, Text: t.Text})
 	}
-	res, err := h.agent.Run(r.Context(), agent.Input{UserID: userID, ConversationID: conversationID, Message: message, Origin: agent.OriginOwnerChat, ClientHistory: client})
+	res, err := h.agent.Run(r.Context(), agent.Input{UserID: userID, ConversationID: conversationID, Message: message, Origin: agent.OriginOwnerChat, IdempotencyKey: req.IdempotencyKey, ClientHistory: client})
 	if err != nil {
-		slog.Warn("jj chat: the agent failed; using the normal path", "user_id", userID, "conversation_id", conversationID, "error", err)
+		slog.Warn("jj chat: the agent failed", "user_id", userID, "conversation_id", conversationID, "error", err)
+		if strict, ok := h.agent.(interface{ ProviderFailureIsTerminal() bool }); ok && strict.ProviderFailureIsTerminal() {
+			httputil.JSON(w, http.StatusServiceUnavailable, map[string]string{"error": "the configured inference provider is unavailable or its budget is exhausted; no fallback provider was called"})
+			return true
+		}
 		return false
 	}
 	if res.Wake && h.wakeup != nil {

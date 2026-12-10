@@ -53,6 +53,8 @@ griffin-host browser-login         # one-time: sign in to Gmail, LinkedIn... in 
 # then set HOST_BROWSER=on and GEMINI_API_KEY and restart the host
 ```
 
+The tool-using JJ chat can use Bedrock by setting `BEDROCK_CHAT_ENABLED=true` in the API environment. It uses the global Claude Sonnet 5.5 profile, medium effort, the exact-model Bedrock Mantle token counter, and the per-owner $15/month reservation ledger. Apply migrations 33–37 first; migration 37 enables replay of successful settled responses without another paid inference. The Lambda execution role needs the scoped policy template in [`F-bedrock-chat-runtime.json`](./docs/FINAL_IAM_POLICIES/F-bedrock-chat-runtime.json); a scoped inline policy was added to the role, but this deploy identity cannot read it back. Bedrock mode does not fall back to Gemini after a provider or budget error. The model profile is active, while the Lambda flag is unset and the provider/migrations are not yet deployed. Enable Bedrock only after deployment and a real budgeted tool-call canary.
+
 Android: build with JDK 17 (`JAVA_HOME=/path/to/jdk-17 ./gradlew assembleDebug` in `android/`). The app registers itself under Devices after you sign in.
 
 ## Evidence, coaching and calls

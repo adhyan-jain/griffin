@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"strconv"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -111,7 +112,44 @@ func (h *ResearchHandler) List(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	runs, err := h.Repo.ListRuns(r.Context(), userID, limit)
+	var before *time.Time
+	var beforeID *uuid.UUID
+	if raw := r.URL.Query().Get("before"); raw != "" {
+		at, parseErr := time.Parse(time.RFC3339Nano, raw)
+		if parseErr != nil {
+			http.Error(w, "invalid before timestamp", http.StatusBadRequest)
+			return
+		}
+		id, parseErr := uuid.Parse(r.URL.Query().Get("before_id"))
+		if parseErr != nil {
+			http.Error(w, "invalid before run id", http.StatusBadRequest)
+			return
+		}
+		before, beforeID = &at, &id
+	} else if r.URL.Query().Get("before_id") != "" {
+		http.Error(w, "before_id requires before timestamp", http.StatusBadRequest)
+		return
+	}
+	var runs []*domain.ResearchRun
+	if r.URL.Query().Get("summary") != "true" && before == nil {
+		runs, err = h.Repo.ListRuns(r.Context(), userID, limit)
+	} else if r.URL.Query().Get("summary") == "true" {
+		if pager, ok := h.Repo.(interface {
+			ListRunSummariesBefore(context.Context, uuid.UUID, int, *time.Time, *uuid.UUID) ([]*domain.ResearchRun, error)
+		}); ok {
+			runs, err = pager.ListRunSummariesBefore(r.Context(), userID, limit, before, beforeID)
+		} else if before == nil {
+			runs, err = h.Repo.ListRuns(r.Context(), userID, limit)
+		} else {
+			err = errors.New("research summary pagination is unavailable")
+		}
+	} else if pager, ok := h.Repo.(interface {
+		ListRunsBefore(context.Context, uuid.UUID, int, *time.Time, *uuid.UUID) ([]*domain.ResearchRun, error)
+	}); ok {
+		runs, err = pager.ListRunsBefore(r.Context(), userID, limit, before, beforeID)
+	} else {
+		err = errors.New("research history pagination is unavailable")
+	}
 	if err != nil {
 		httputil.ErrorJSON(w, err)
 		return

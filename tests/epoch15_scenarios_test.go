@@ -30,7 +30,6 @@ func TestScenario1_RecruiterAssessmentEndToEnd(t *testing.T) {
 	triage := &service.InboundTriageService{}
 	syncer := &service.GmailSyncer{
 		InboxRepo: inboxRepo,
-		Events:    eventsRepo,
 		Triage:    triage,
 		Tasks:     env.TaskRepo,
 	}

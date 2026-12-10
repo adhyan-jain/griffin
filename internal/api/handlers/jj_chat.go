@@ -15,6 +15,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/griffin/core/internal/agent"
 	"github.com/griffin/core/internal/api/httputil"
 	"github.com/griffin/core/internal/api/middleware"
 	"github.com/griffin/core/internal/domain"
@@ -237,6 +238,10 @@ func (h *JJChatHandler) PostMessage(w http.ResponseWriter, r *http.Request) {
 	if headerKey := r.Header.Get("Idempotency-Key"); headerKey != "" && req.IdempotencyKey == nil {
 		req.IdempotencyKey = &headerKey
 	}
+	if req.IdempotencyKey == nil {
+		key := uuid.NewString()
+		req.IdempotencyKey = &key
+	}
 
 	message := strings.TrimSpace(req.Message)
 	switch {
@@ -291,6 +296,13 @@ func (h *JJChatHandler) PostMessage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if h.agent != nil && agentWants(req, message) {
+		if agent.LinkedInScanRequest(message) {
+			if h.runAgent(w, r, userID, conversationID, message, managerName, req, history) {
+				return
+			}
+			http.Error(w, "LinkedIn scan could not be queued; no other action was started.", http.StatusServiceUnavailable)
+			return
+		}
 		if h.runBrainTurn(w, r, userID, conversationID, message, req) {
 			return
 		}
@@ -966,8 +978,16 @@ func (h *JJChatHandler) runBrainTurn(w http.ResponseWriter, r *http.Request, use
 
 	// 3. Append the owner turn to the conversation store.
 	if h.agent != nil {
-		if _, err := h.agent.RecordUserTurn(r.Context(), userID, conversationID, message); err != nil {
-			slog.Warn("jj chat: could not record owner turn for brain", "error", err)
+		var recordErr error
+		if recorder, ok := h.agent.(interface {
+			RecordUserTurnWithIdempotency(context.Context, uuid.UUID, uuid.UUID, string, *string) (uuid.UUID, error)
+		}); ok {
+			_, recordErr = recorder.RecordUserTurnWithIdempotency(r.Context(), userID, conversationID, message, req.IdempotencyKey)
+		} else {
+			_, recordErr = h.agent.RecordUserTurn(r.Context(), userID, conversationID, message)
+		}
+		if recordErr != nil {
+			slog.Warn("jj chat: could not record owner turn for brain", "error", recordErr)
 		}
 	}
 

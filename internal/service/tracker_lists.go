@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"strings"
 	"time"
@@ -69,6 +70,29 @@ type TrackerLists struct {
 }
 
 const trackerReadLimit = 200 << 10
+
+// completionEffectMarker is persisted inside the tracker document with the row
+// update. It lets a replay recognize a write that reached object storage even
+// if the worker stopped before marking its outbox row done.
+func completionEffectMarker(id uuid.UUID) string {
+	if id == uuid.Nil {
+		return ""
+	}
+	return "<!-- griffin-completion-effect:" + id.String() + " -->"
+}
+
+func hasCompletionEffect(text string, id uuid.UUID) bool {
+	marker := completionEffectMarker(id)
+	return marker != "" && strings.Contains(text, marker)
+}
+
+func recordCompletionEffect(text string, id uuid.UUID) string {
+	marker := completionEffectMarker(id)
+	if marker == "" || strings.Contains(text, marker) {
+		return text
+	}
+	return strings.TrimRight(text, "\n ") + "\n\n" + marker + "\n"
+}
 
 // trackerTypeFor is the tracker a task works on. A follow-up has the type of the task it continues,
 // whatever its own wording is.
@@ -272,70 +296,95 @@ func (w *TrackerLists) StartSubmit(ctx context.Context, a *domain.Approval, crea
 
 // RecordSubmitted puts what a submit task found into the Applied tracker: submitted with its proof, or blocked
 // with the reason.
-func (w *TrackerLists) RecordSubmitted(ctx context.Context, task *domain.Task, output json.RawMessage) {
+func (w *TrackerLists) RecordSubmitted(ctx context.Context, task *domain.Task, output json.RawMessage) error {
 	company, role := domain.SubmitOf(task.InputPayload)
 	if w == nil || w.Store == nil || company == "" {
-		return
+		return nil
 	}
 	status, note := domain.SubmitResult(domain.OutputText(output))
 	list := w.list(ctx, task.UserID, storage.ListKind, "applied")
 	if list == nil {
-		return
+		return fmt.Errorf("applied tracker unavailable for completion effect")
 	}
 	text, err := w.Store.ReadText(ctx, task.UserID, list.ID, trackerReadLimit)
 	if err != nil {
-		return
+		return err
+	}
+	if hasCompletionEffect(text, task.ID) {
+		return nil
 	}
 	updated, ok := domain.WithAppliedStatus(text, company, role, status, note, time.Now())
 	if !ok {
-		return
+		return fmt.Errorf("matching applied tracker row not found for %q", company)
 	}
-	if _, err := w.Store.UpdateText(ctx, list.ID, task.UserID, updated, false, trackerReadLimit); err != nil && w.Logger != nil {
-		w.Logger.Warn("Could not record the submission", "error", err)
+	updated = recordCompletionEffect(updated, task.ID)
+	if _, err := w.Store.UpdateText(ctx, list.ID, task.UserID, updated, false, trackerReadLimit); err != nil {
+		return fmt.Errorf("record submission in applied tracker: %w", err)
 	}
+	return nil
 }
 
 // RecordDM puts what a LinkedIn message task did into the Alumni list: the person's Status becomes sent, requested
 // or blocked, with the date.
-func (w *TrackerLists) RecordDM(ctx context.Context, task *domain.Task, output json.RawMessage) {
+func (w *TrackerLists) RecordDM(ctx context.Context, task *domain.Task, output json.RawMessage) error {
 	name, company, ok := domain.AlumniDMOf(task.Title)
 	if w == nil || w.Store == nil || !ok {
-		return
+		return nil
 	}
 	status := domain.AlumniDMResult(domain.OutputText(output))
 	list := w.list(ctx, task.UserID, storage.ListKind, "alumni")
 	if list == nil {
-		return
+		return fmt.Errorf("alumni tracker unavailable for completion effect")
 	}
 	text, err := w.Store.ReadText(ctx, task.UserID, list.ID, trackerReadLimit)
 	if err != nil {
-		return
+		return err
+	}
+	if hasCompletionEffect(text, task.ID) {
+		return nil
 	}
 	if updated, changed := domain.WithAlumniStatus(text, name, company, status, time.Now()); changed {
-		if _, err := w.Store.UpdateText(ctx, list.ID, task.UserID, updated, false, trackerReadLimit); err != nil && w.Logger != nil {
-			w.Logger.Warn("Could not record the message", "error", err)
+		updated = recordCompletionEffect(updated, task.ID)
+		if _, err := w.Store.UpdateText(ctx, list.ID, task.UserID, updated, false, trackerReadLimit); err != nil {
+			return fmt.Errorf("record alumni message in tracker: %w", err)
 		}
+	} else {
+		return fmt.Errorf("matching alumni tracker row not found for %q", name)
 	}
+	return nil
 }
 
 // CloseListing marks a listing on the Internships list as having no posting, so no batch applies to it again.
-func (w *TrackerLists) CloseListing(ctx context.Context, userID uuid.UUID, company, role string) {
+func (w *TrackerLists) CloseListing(ctx context.Context, userID uuid.UUID, company, role string) error {
+	return w.CloseListingEffect(ctx, userID, company, role, uuid.Nil)
+}
+
+// CloseListingEffect marks a missing listing and records the effect identity
+// in the same tracker document update, making outbox replay safe.
+func (w *TrackerLists) CloseListingEffect(ctx context.Context, userID uuid.UUID, company, role string, effectID uuid.UUID) error {
 	if w == nil || w.Store == nil {
-		return
+		return fmt.Errorf("internships tracker store unavailable")
 	}
 	list := w.list(ctx, userID, storage.ListKind, "internships")
 	if list == nil {
-		return
+		return fmt.Errorf("internships tracker unavailable")
 	}
 	text, err := w.Store.ReadText(ctx, userID, list.ID, trackerReadLimit)
 	if err != nil {
-		return
+		return err
+	}
+	if hasCompletionEffect(text, effectID) {
+		return nil
 	}
 	if updated, ok := domain.WithListingStatus(text, company, role, domain.ListingClosedStatus); ok {
-		if _, err := w.Store.UpdateText(ctx, list.ID, userID, updated, false, trackerReadLimit); err != nil && w.Logger != nil {
-			w.Logger.Warn("Could not close the listing", "company", company, "error", err)
+		updated = recordCompletionEffect(updated, effectID)
+		if _, err := w.Store.UpdateText(ctx, list.ID, userID, updated, false, trackerReadLimit); err != nil {
+			return fmt.Errorf("close listing in internships tracker: %w", err)
 		}
+	} else {
+		return fmt.Errorf("matching internship listing not found for %q", company)
 	}
+	return nil
 }
 
 // SkipClosedListing cancels an application, submission or referral task whose listing the Internships list marks

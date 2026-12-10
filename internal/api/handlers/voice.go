@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/griffin/core/internal/agent"
 	"github.com/griffin/core/internal/api/httputil"
 	"github.com/griffin/core/internal/api/middleware"
 	"github.com/griffin/core/internal/domain"
@@ -155,6 +156,14 @@ func (h *VoiceHandler) PostTurn(w http.ResponseWriter, r *http.Request) {
 
 	// A reminder is set by the chat route (it needs the clock and makes a task), so voice hands it over there.
 	if _, ok := domain.ParseReminder(message); ok {
+		out.Kind, out.Reply, out.Handoff = "objective", "On it.", true
+		httputil.JSON(w, http.StatusOK, out)
+		return
+	}
+	// Keep immediate LinkedIn feed requests on the deterministic JJ tool route.
+	// If these reach the fast voice model first, it can answer conversationally
+	// and the caller never queues the read-only browser scan.
+	if agent.LinkedInScanRequest(message) {
 		out.Kind, out.Reply, out.Handoff = "objective", "On it.", true
 		httputil.JSON(w, http.StatusOK, out)
 		return

@@ -415,3 +415,74 @@ The Spotify path now has a durable server-side counterpart: chat persists an own
 The system-status scheduler component now reads the latest durable scheduled-operation activity instead of remaining hard-coded unknown. It reports unknown when no activity exists, healthy activity within five minutes, and degraded stale activity. Focused handler tests pass; rollout remains coupled to the next safe backend release.
 
 The Android Spotify action now retries through the resolver and Spotify search URI when a package-bound media-search intent is rejected. It still reports playback as unconfirmed, so no false success is claimed.
+Task completion now writes a durable effect record in the same transaction as the terminal task transition. Workers lease, retry, and reclaim abandoned effects; submitted-application, alumni-message, and missing-posting tracker hooks are dispatched from that path and propagate storage failures. The new migration and worker integration are source-only pending database migration and integration verification.
+
+Completion-effect acknowledgments and retries now require both the current lease generation and an unexpired lease, so a processor whose lease elapsed cannot finalize the record.
+Browser cookie borrowing now validates DNS label boundaries and matches only the exact requested host and true subdomains, including Chrome's dot-prefixed cookie-key form.
+System status now includes an owner-scoped aggregate for registered device liveness, using the host protocol's 45-second freshness window and excluding paused or revoked hosts.
+
+System status now explicitly labels tool registry, coding executor, and connector sync health as unknown until those probes are instrumented, rather than omitting those roadmap components.
+
+Settings now displays those components and the device aggregate from the status API; frontend typechecking passes.
+Gmail sync now propagates persistence failures for messages, assessments, and inbound assessment events instead of returning a successful partial result.
+Gmail assessment ingestion now uses the source message ID as a stable inbound-event key and stores the event plus linked assessment in one transaction. Both writes can be replayed without creating duplicate records, and the assessment retains its inbound-event link.
+Sandbox commands can now apply explicit Linux CPU, memory, process, file-size, and descriptor limits. Requesting limits without `prlimit` fails closed; the caller still owns wall-clock deadlines and scratch cleanup.
+
+The host sandbox self-test now runs with those bounded settings, so `griffin-host --check` exercises both bubblewrap isolation and the resource-limiter wrapper.
+### December 10, 2026 — Completion effects can recognize successful tracker writes after a crash
+
+Tracker completion hooks now persist the task's stable effect marker in the same Markdown object update as the status change. Replays short-circuit when that marker is present, and missing expected tracker rows return errors instead of false success. The dispatcher uses the task/output snapshot committed in the outbox, not mutable task fields loaded later. This closes the ordinary crash-after-write/before-ack replay gap; concurrent object updates still need compare-and-swap semantics. Migration 34 is not applied or deployed, so the path remains unverified against the live storage backend.
+
+The task detail view now presents stored outcome and waiting-reason data next to current progress, with an explicit “External action unconfirmed” label for ambiguous effects. It does not claim evidence that the API does not yet provide.
+
+Completion effects renew their two-minute lease every 30 seconds while an integration runs. Lost renewal cancels the handler context and prevents stale acknowledgment; context-aware integrations stop before a reclaimed processor can overlap them under ordinary operation.
+
+The dispatcher now claims its bounded batch one row at a time, immediately before each handler call. This prevents later rows from expiring while earlier effects in a sequential batch are still running.
+
+Gmail sync accepts a provider's next-history cursor and exposes the committed cursor through an owner-authenticated endpoint. Cursor advancement commits with message and assessment writes, so a failed batch cannot move the checkpoint past uncommitted records. The fetcher still needs history-expiry/backfill recovery, OAuth refresh/revocation, and a live account canary.
+
+System status now reports the count of structurally validated tool definitions from the startup agent registry. It remains degraded until per-tool runtime probes are available, making model-independent registry construction visible without implying that every external capability is ready.
+
+The agent now exposes `scan_linkedin_feed` as the direct action for an immediate voice or chat request to scroll LinkedIn. The recurring `schedule_linkedin_scan` tool is kept separate, so an immediate request need not create or modify a daily routine. Scans remain bounded, read-only, and gated by the host's LinkedIn browser permission. `go build ./internal/agent ./cmd/griffin-host` passes; an actual scan still depends on an online host with a signed-in LinkedIn session and the configured classifier key.
+
+Clear LinkedIn scroll requests now route around the generic JJ brain handoff and model tool choice, invoking the scan tool deterministically even when inference is unavailable. The scan task inherits the API idempotency key. Informational, negated, and scheduled requests do not start an immediate scan. Host scrolling now remains enabled without Gemini; classification/extraction are reported unavailable and no candidates are returned. Laptop scan failures fall back to the phone within the time budget. Server, host, and migration command builds pass; the browser session still requires a live host canary.
+
+The repository now sets completed LinkedIn scan task outcomes to `partial`, reflecting the bounded feed window even when the scroll itself completes.
+
+Morning shadow source failures are now isolated per section instead of discarding the whole six-section observation. Each readable source records an observation timestamp; only authoritative coverage receives a verification timestamp. Unknown source coverage cannot be labeled confirmed empty, and all-source failure yields a blocked outcome. The `/brief` page explains the returned-empty versus confirmed-empty distinction. Go builds and the web typecheck pass; production observation remains pending.
+
+The delivered brief now propagates inbound-event query, scan, and stored-link decoding failures so its durable send operation can retry. It can no longer turn a failed inbound read into a clean-looking empty agenda. No notification or production source query was exercised.
+
+### December 10, 2026 — Bedrock chat connected behind the owner budget
+
+JJ's function-calling model can now route through Bedrock Converse behind `BEDROCK_CHAT_ENABLED`. The adapter converts the existing typed tools, carries Bedrock tool-use IDs and signed reasoning blocks through follow-up rounds, and runs every inference through the $15 owner-month gateway. It counts Sonnet 5.5 inputs on Bedrock Mantle because that cross-region-only model does not have a matching regional foundation-model CountTokens target. Reservations commit in an independent RLS transaction before inference, and Bedrock failures do not silently fall back to the unbudgeted Gemini path. `go build` passes for the server, agent, adapter, and repository packages. The feature is still disabled: the shell has no AWS credentials (`aws sts get-caller-identity` returned `NoCredentials`), the Lambda role policy has not been attached, and no account canary was run.
+
+The inference ledger now stores a successful provider response in the same transaction as actual-cost settlement. Repeating the stable invocation ID returns the stored result rather than sending another paid call. Unknown or failed responses remain non-replayable and retain their prior reservation semantics. Migration 37 is additive but not rehearsed or deployed.
+
+A voice-path gap remained: `/api/v1/voice/turn` classified “scroll LinkedIn” as conversation before the direct JJ intent route could see it. The voice handler now recognizes the shared LinkedIn scan predicate and hands the request to JJ chat; it still performs no scan itself. The route builds successfully. The live host/browser scan remains unverified.
+
+Bedrock deployment status was rechecked after the local provider wiring: the `griffin-bootstrap` AWS profile authenticates and the `griffin-api` Lambda still has `BEDROCK_CHAT_ENABLED` unset. Reading back the runtime role policy is denied. Production migration status remains unavailable because the Supabase endpoint resolves to IPv6 and the workspace has no IPv6 route. Do not describe Bedrock as live until the provider is deployed, required migrations are verified/applied, and a budgeted tool-call canary succeeds.
+
+The LinkedIn scan now tolerates a missing internship extractor independently of the classifier. A host can still complete the bounded read-only scroll and return its report without panicking or inventing candidate rows; shared lists remain untouched.
+
+Web chat retries during the active page visit now reuse the idempotency key assigned when the owner first submitted that turn. If the server created the task but its response was lost, retrying returns the existing task instead of queueing a duplicate action or LinkedIn scan. The key is not persisted across a page reload.
+
+Chat retry identity now survives reloads. Migration 38 stores the idempotency key on each agent user turn; the history response restores it in the web turn model, and the direct agent route looks up an existing keyed task before invoking tools. This extends duplicate prevention to LinkedIn scans after a lost response and page refresh. The migration and code are local; production migration and runtime behavior remain pending.
+
+The Bedrock provider is already wired to JJ's typed agent tools behind `BEDROCK_CHAT_ENABLED`, with per-call input counting, owner budget reservations, usage settlement, and no paid-provider fallback. A fresh read-only AWS check on 2026-12-10 found the API Lambda active with the flag unset. `GetFoundationModelAvailability` returned `agreementAvailability=NOT_AVAILABLE` and `entitlementAvailability=AVAILABLE` for Claude Sonnet 5.5. AWS documents first invocation of third-party models as implicitly accepting the provider EULA and potentially initiating subscription. No inference was attempted. The account owner must accept those terms before activation; migration/runtime-counter/IAM verification and a budgeted tool-call canary also remain gates. See ADR-197.
+
+The LinkedIn laptop scroller no longer treats three unchanged empty page reads as a successful scan. Zero observed feed posts now return a distinct verification error; the host can fall back to the phone, and if neither executor sees the feed it fails visibly with a sign-in/layout recovery hint. Scans that did observe feed posts retain the bounded `partial` outcome. See ADR-198.
+
+Task lists no longer need to transfer every task's input and output JSON on each poll. The backend supports compact task rows and stable keyset pages, the Tasks page loads 50 rows then fetches older ones only on request, and the dashboard loads 20 compact rows at a 30-second interval. Explicit task detail still fetches the full record, and “run again” loads its source payload only when selected. This is a code-path optimization; production latency and transfer reduction remain to be measured after deployment. See ADR-199.
+
+Research history now loads eight compact summaries at a time, fetches full state only for the selected run, provides stable cursor-based older-run paging, and polls every 15 seconds instead of every four. Active selected-run evidence refresh remains enabled. Production latency and payload reduction still need measurement after deployment. See ADR-200.
+
+The dashboard now uses an owner-scoped SQL count for pending approvals instead of fetching every approval's action payload just to show the badge. The approval review screen fetches 50 full-detail rows per page, refreshes every 30 seconds, and loads older rows on demand with a stable keyset cursor. Decisions remain fully actionable for loaded rows; production timing remains unmeasured. See ADR-201.
+
+General Outreach now refreshes every 30 seconds instead of every eight, requests only 50 targets matching the selected status, and fetches older targets on demand with a stable `(updated_at,id)` cursor. Campaign summaries load status counts in one aggregate query instead of one query per campaign. CSV export and existing unpaged callers retain their previous complete-data behavior. Production latency still needs measurement. See ADR-202.
+
+Task detail activity now starts with the newest 200 compact event summaries, fetches earlier events in bounded 200-row pages, and asks for only newer sequence numbers on active refresh. This replaces repeated downloads of the task's complete event history while retaining full-history API behavior for existing clients. Server build, frontend typecheck and `git diff --check` pass; production latency remains unmeasured. See ADR-203.
+
+### December 11, 2026 — Bedrock switched to Nova 2 Lite
+
+The owner's account cannot use Sonnet 5.5, so the Bedrock chat provider now targets `global.amazon.nova-2-lite-v1:0`. Nova 2 cannot count tokens, so reservations use a strict byte upper bound instead of the Mantle counter. Chat output remains capped at 1500 tokens per call. The change is local; the runtime role policy, migrations 34–38 and a budgeted canary are still needed before the flag is enabled. See ADR-204.

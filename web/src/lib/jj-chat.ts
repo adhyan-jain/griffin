@@ -22,6 +22,8 @@ export type Reply =
 export interface Turn {
   id: number;
   text: string;
+  /** Reused when this exact turn is retried, so server-side intents stay idempotent. */
+  idempotencyKey?: string;
   images?: ImageData[];
   reply: Reply;
 }
@@ -31,7 +33,7 @@ export type ReplyEvent =
   | { type: "fallback"; result: SubmitResult }
   | { type: "task"; task: Task }
   | { type: "error"; reason: string }
-  | { type: "retry" };
+  | { type: "retry"; idempotencyKey?: string };
 
 export type Extracted = { kind: "pending" } | { kind: "done"; text: string; provider?: Provider } | { kind: "failed"; reason: string };
 
@@ -167,6 +169,7 @@ export function turnsFromStored(stored: JJStoredTurn[]): Turn[] {
     out.push({
       id: out.length + 1,
       text: t.text,
+      idempotencyKey: t.idempotency_key,
       reply: answer
         ? { phase: "done", text: answer.text, actions: answer.actions.length ? answer.actions : undefined }
         : { phase: "failed", reason: "No answer was saved for this message." },

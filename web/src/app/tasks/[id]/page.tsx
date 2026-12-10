@@ -1,6 +1,6 @@
 "use client";
 
-import { use, useEffect, useState } from "react";
+import { use, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ChevronLeft, Download, FileText, Loader2, Play, RotateCw, Trash2 } from "lucide-react";
@@ -33,6 +33,18 @@ const detailEvery = (status?: string) => (status && BUSY.has(status) ? 15000 : 4
 
 const hasJSON = (v: unknown) => v != null && !(typeof v === "object" && Object.keys(v as object).length === 0);
 
+const outcomeLabel: Record<NonNullable<Task["outcome"]>, string> = {
+  verified: "Verified result",
+  confirmed_empty: "Confirmed empty",
+  partial: "Partial result",
+  blocked: "Blocked",
+  failed: "Failed",
+  externally_unknown: "External action unconfirmed",
+};
+
+const waitingReasonLabel = (reason: string) =>
+  reason.replaceAll("_", " ").replace(/^./, (letter) => letter.toUpperCase());
+
 function Json({ value }: { value: unknown }) {
   return (
     <pre className="whitespace-pre-wrap break-words rounded-lg border bg-muted/50 p-3 font-mono text-xs leading-relaxed">
@@ -46,6 +58,10 @@ export default function TaskDetailPage({ params }: { params: Promise<{ id: strin
   const [task, setTask] = useState<Task | null>(null);
   const [attempts, setAttempts] = useState<TaskAttempt[]>([]);
   const [events, setEvents] = useState<TaskEvent[]>([]);
+  const [eventsHaveMore, setEventsHaveMore] = useState(false);
+  const [loadingEarlierEvents, setLoadingEarlierEvents] = useState(false);
+  const latestEventSeq = useRef(0);
+  const earliestEventSeq = useRef(0);
   const [files, setFiles] = useState<Artifact[]>([]);
   const [children, setChildren] = useState<Task[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -53,6 +69,38 @@ export default function TaskDetailPage({ params }: { params: Promise<{ id: strin
   const [cancelling, setCancelling] = useState(false);
 
   const [tab, setTab] = useState("overview");
+
+  useEffect(() => {
+    latestEventSeq.current = 0;
+    earliestEventSeq.current = 0;
+    setEvents([]);
+    setEventsHaveMore(false);
+  }, [id]);
+
+  const appendEventPage = (page: { events: TaskEvent[]; next: number; before?: number; has_more?: boolean }) => {
+    if (page.events.length > 0) {
+      latestEventSeq.current = Math.max(latestEventSeq.current, page.next);
+      earliestEventSeq.current = earliestEventSeq.current === 0
+        ? (page.before ?? page.events[0].seq ?? 0)
+        : Math.min(earliestEventSeq.current, page.before ?? page.events[0].seq ?? earliestEventSeq.current);
+      const ids = new Set(page.events.map((event) => event.id));
+      setEvents((previous) => [...previous.filter((event) => !ids.has(event.id)), ...page.events].sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0)));
+    }
+    if (page.has_more !== undefined) setEventsHaveMore(page.has_more);
+  };
+
+  const loadEarlierEvents = async () => {
+    if (earliestEventSeq.current <= 0 || loadingEarlierEvents) return;
+    setLoadingEarlierEvents(true);
+    try {
+      const page = await api.getEarlierTaskEvents(id, earliestEventSeq.current);
+      appendEventPage(page);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Could not load earlier activity.");
+    } finally {
+      setLoadingEarlierEvents(false);
+    }
+  };
 
   const terminal = task !== null && isDone(task.status);
   const status = task?.status;
@@ -81,9 +129,12 @@ export default function TaskDetailPage({ params }: { params: Promise<{ id: strin
   const { refresh: refreshDetail } = usePolling(
     async (signal) => {
       // Apply each result independently: one failing endpoint must not hide the other's data.
-      const [a, e] = await Promise.allSettled([api.getTaskAttempts(id, { signal }), api.getTaskEvents(id, { signal })]);
+      const eventRequest = latestEventSeq.current === 0
+        ? api.getRecentTaskEvents(id, 200, { signal })
+        : api.streamTaskEvents(id, latestEventSeq.current, 0, { signal });
+      const [a, e] = await Promise.allSettled([api.getTaskAttempts(id, { signal }), eventRequest]);
       if (a.status === "fulfilled") setAttempts(a.value);
-      if (e.status === "fulfilled") setEvents(e.value);
+      if (e.status === "fulfilled") appendEventPage(e.value);
       if (a.status === "rejected" && e.status === "rejected") throw a.reason; // let the poller back off
     },
     { intervalMs: detailEvery(status), enabled: !terminal },
@@ -106,12 +157,12 @@ export default function TaskDetailPage({ params }: { params: Promise<{ id: strin
     const c = new AbortController();
     Promise.allSettled([
       api.getTaskAttempts(id, { signal: c.signal }),
-      api.getTaskEvents(id, { signal: c.signal }),
+      api.getRecentTaskEvents(id, 200, { signal: c.signal }),
       api.listArtifacts(id, { signal: c.signal }),
     ]).then(([a, e, f]) => {
       // Each result stands alone: a failure in one must never blank the others.
       if (a.status === "fulfilled") setAttempts(a.value);
-      if (e.status === "fulfilled") setEvents(e.value);
+      if (e.status === "fulfilled") appendEventPage(e.value);
       if (f.status === "fulfilled") setFiles(f.value);
     });
     return () => c.abort();
@@ -240,6 +291,24 @@ export default function TaskDetailPage({ params }: { params: Promise<{ id: strin
       <section data-testid="task-now" aria-label="Now" className="mb-5 rounded-xl border bg-card p-4">
         <h2 className="text-xs font-medium text-muted-foreground">Now</h2>
         <p className="mt-1 text-base font-medium">{now.stage}</p>
+        {(task.outcome || task.waiting_reason) && (
+          <dl className="mt-3 flex flex-wrap gap-x-5 gap-y-2 rounded-lg border bg-muted/30 px-3 py-2 text-sm">
+            {task.outcome && (
+              <div>
+                <dt className="text-xs text-muted-foreground">Outcome</dt>
+                <dd className={task.outcome === "externally_unknown" ? "font-medium text-amber-700 dark:text-amber-300" : "font-medium"}>
+                  {outcomeLabel[task.outcome]}
+                </dd>
+              </div>
+            )}
+            {task.waiting_reason && (
+              <div>
+                <dt className="text-xs text-muted-foreground">Waiting for</dt>
+                <dd className="font-medium">{waitingReasonLabel(task.waiting_reason)}</dd>
+              </div>
+            )}
+          </dl>
+        )}
         <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-2 text-sm">
           {task.deadline_at && !isDone(task.status) && (
             <div>
@@ -350,6 +419,7 @@ export default function TaskDetailPage({ params }: { params: Promise<{ id: strin
         </TabsContent>
 
         <TabsContent value="activity" className="mt-4">
+          {eventsHaveMore && events.length > 0 && <div className="mb-3 flex justify-center"><Button variant="outline" disabled={loadingEarlierEvents} onClick={loadEarlierEvents}>{loadingEarlierEvents && <Loader2 className="animate-spin" />}Load earlier activity</Button></div>}
           {events.length === 0 ? (
             <EmptyState icon={<FileText />} title="No activity yet" description="Status changes and tool calls appear here." />
           ) : (

@@ -35,6 +35,41 @@ type Config struct {
 	Network bool
 	// Bwrap is the bubblewrap binary; empty means look it up.
 	Bwrap string
+	// Limits are hard process limits applied outside bubblewrap. A caller should
+	// also pass a context with a wall-clock deadline; CPU time alone does not
+	// bound a process blocked on I/O.
+	Limits ResourceLimits
+}
+
+// ResourceLimits uses Linux rlimits through util-linux prlimit. Zero fields
+// leave the corresponding limit unchanged; at least one must be set when
+// resource limiting is requested.
+type ResourceLimits struct {
+	CPUSeconds    uint64
+	MemoryBytes   uint64
+	ProcessCount  uint64
+	FileSizeBytes uint64
+	OpenFileCount uint64
+}
+
+func (l ResourceLimits) args() []string {
+	var out []string
+	if l.CPUSeconds > 0 {
+		out = append(out, fmt.Sprintf("--cpu=%d", l.CPUSeconds))
+	}
+	if l.MemoryBytes > 0 {
+		out = append(out, fmt.Sprintf("--as=%d", l.MemoryBytes))
+	}
+	if l.ProcessCount > 0 {
+		out = append(out, fmt.Sprintf("--nproc=%d", l.ProcessCount))
+	}
+	if l.FileSizeBytes > 0 {
+		out = append(out, fmt.Sprintf("--fsize=%d", l.FileSizeBytes))
+	}
+	if l.OpenFileCount > 0 {
+		out = append(out, fmt.Sprintf("--nofile=%d", l.OpenFileCount))
+	}
+	return out
 }
 
 func (c Config) bwrap() (string, error) {
@@ -141,7 +176,17 @@ func Command(ctx context.Context, c Config, name string, args ...string) (*exec.
 	}
 	full := append(append(base, "--"), name)
 	full = append(full, args...)
-	return exec.CommandContext(ctx, bw, full...), nil
+	limits := c.Limits.args()
+	if len(limits) == 0 {
+		return exec.CommandContext(ctx, bw, full...), nil
+	}
+	prlimit, err := exec.LookPath("prlimit")
+	if err != nil {
+		return nil, fmt.Errorf("%w: resource limits require prlimit", ErrUnavailable)
+	}
+	limited := append(limits, "--", bw)
+	limited = append(limited, full...)
+	return exec.CommandContext(ctx, prlimit, limited...), nil
 }
 
 // SelfTest proves the sandbox on this machine. It checks that, from inside:
@@ -178,7 +223,13 @@ func SelfTest(ctx context.Context, bwrap string) error {
 		return err
 	}
 
-	cfg := Config{Scratch: scratch, ReadOnly: []string{allowed}, Bwrap: bwrap}
+	cfg := Config{
+		Scratch: scratch, ReadOnly: []string{allowed}, Bwrap: bwrap,
+		Limits: ResourceLimits{
+			CPUSeconds: 5, MemoryBytes: 256 << 20, ProcessCount: 32,
+			FileSizeBytes: 64 << 20, OpenFileCount: 128,
+		},
+	}
 	run := func(script string) (string, error) {
 		cmd, err := Command(ctx, cfg, "/bin/sh", "-c", script)
 		if err != nil {

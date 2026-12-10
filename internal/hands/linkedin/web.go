@@ -3,6 +3,7 @@ package linkedin
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os/exec"
 	"strings"
@@ -11,6 +12,10 @@ import (
 	"github.com/chromedp/cdproto/runtime"
 	"github.com/chromedp/chromedp"
 )
+
+// ErrFeedNotObserved means LinkedIn rendered no recognizable feed posts during the scan.
+// It is distinct from an empty verified feed: the host may be signed out or LinkedIn's page layout may have changed.
+var ErrFeedNotObserved = errors.New("could not verify LinkedIn feed content")
 
 // Page is the part of a browser the web scroller uses. *chromedp based drivers implement it; tests play one.
 type Page interface {
@@ -69,6 +74,9 @@ func (s WebScroller) Run(ctx context.Context, d time.Duration) ([]Post, Stats, e
 		if sig := sigOf(onScreen); sig == last {
 			if same++; same >= 3 { // the feed stopped moving: its end, or a stuck page
 				st.Stuck = true
+				if st.Seen == 0 {
+					return posts, st, ErrFeedNotObserved
+				}
 				return posts, st, nil
 			}
 		} else {
@@ -104,6 +112,9 @@ func (s WebScroller) Run(ctx context.Context, d time.Duration) ([]Post, Stats, e
 		if !sleep(ctx, s.Pause) {
 			return posts, st, ctx.Err()
 		}
+	}
+	if st.Seen == 0 {
+		return posts, st, ErrFeedNotObserved
 	}
 	return posts, st, nil
 }

@@ -70,6 +70,7 @@ type Worker struct {
 	prep              *service.ApplicationPrep
 	githubLogin       string
 	communityReplies  service.OutreachChatter
+	completionEffects *service.CompletionEffects
 
 	paused   atomic.Bool
 	inFlight atomic.Int32
@@ -112,7 +113,8 @@ type Config struct {
 	// GitHubLogin is the owner's GitHub username, for the repo hygiene routine.
 	GitHubLogin string
 	// CommunityReplies, if set, writes the reply for each new thread of the daily community scan (one call per thread).
-	CommunityReplies service.OutreachChatter
+	CommunityReplies  service.OutreachChatter
+	CompletionEffects *service.CompletionEffects
 }
 
 // NewWorker initializes a Worker.
@@ -157,6 +159,7 @@ func NewWorker(cfg Config) *Worker {
 		prep:              cfg.Prep,
 		githubLogin:       cfg.GitHubLogin,
 		communityReplies:  cfg.CommunityReplies,
+		completionEffects: cfg.CompletionEffects,
 	}
 }
 
@@ -529,6 +532,9 @@ func (w *Worker) ProcessNext(ctx context.Context) (bool, error) {
 func (w *Worker) Run(ctx context.Context) error {
 	w.logger.Info("Starting worker loop", "worker_id", w.ID)
 	for {
+		if w.completionEffects != nil {
+			w.completionEffects.ProcessDue(ctx)
+		}
 		select {
 		case <-ctx.Done():
 			w.logger.Info("Worker shutting down", "worker_id", w.ID)

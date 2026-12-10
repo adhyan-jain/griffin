@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/griffin/core/internal/inference"
 	"github.com/griffin/core/internal/provider/gemini"
 )
 
@@ -124,7 +125,8 @@ func (a *Agent) RunJob(ctx context.Context, in JobInput) (*JobResult, error) {
 			contents = append(append([]gemini.Content(nil), contents...), gemini.Content{Role: "user", Parts: []gemini.Part{{Text: jobLastRoundNote}}})
 		}
 		rctx, cancel := context.WithDeadline(ctx, in.Deadline)
-		rep, err := a.Model.Generate(rctx, system, contents, roundDecls)
+		modelCtx := inference.WithIdentity(rctx, in.UserID, uuid.New(), conv.ID)
+		rep, err := a.Model.Generate(modelCtx, system, contents, roundDecls)
 		cancel()
 		if err != nil {
 			if ctx.Err() != nil || time.Until(in.Deadline) <= 0 {
@@ -153,7 +155,7 @@ func (a *Agent) RunJob(ctx context.Context, in JobInput) (*JobResult, error) {
 				} else {
 					resp = a.execute(tctx, rs, c)
 				}
-				parts = append(parts, gemini.Part{FunctionResponse: &gemini.FunctionResponse{Name: c.Name, Response: resp}})
+				parts = append(parts, gemini.Part{FunctionResponse: &gemini.FunctionResponse{ID: c.ID, Name: c.Name, Response: resp}})
 			}
 			tcancel()
 			js.Contents = append(js.Contents, gemini.Content{Role: "user", Parts: parts})

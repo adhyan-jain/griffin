@@ -78,9 +78,9 @@ func (s *PGStore) AppendTurn(ctx context.Context, t *Turn) error {
 		return errors.New("store turn: conversation belongs to another owner")
 	}
 	tag, err := tx.Exec(ctx, `
-        INSERT INTO agent_turns(id,conversation_id,user_id,role,text,tool_calls,actions)
-        VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT(id) DO NOTHING`,
-		t.ID, t.ConversationID, t.UserID, t.Role, t.Text, string(calls), string(actions))
+        INSERT INTO agent_turns(id,conversation_id,user_id,role,text,idempotency_key,tool_calls,actions)
+        VALUES($1,$2,$3,$4,$5,NULLIF($6,''),$7,$8) ON CONFLICT(id) DO NOTHING`,
+		t.ID, t.ConversationID, t.UserID, t.Role, t.Text, t.IdempotencyKey, string(calls), string(actions))
 	if err != nil {
 		return fmt.Errorf("store turn: %w", err)
 	}
@@ -102,7 +102,7 @@ func scanTurns(rows pgx.Rows) ([]Turn, error) {
 	for rows.Next() {
 		var t Turn
 		var calls, actions []byte
-		if err := rows.Scan(&t.ID, &t.Seq, &t.ConversationID, &t.UserID, &t.Role, &t.Text, &calls, &actions, &t.CreatedAt); err != nil {
+		if err := rows.Scan(&t.ID, &t.Seq, &t.ConversationID, &t.UserID, &t.Role, &t.Text, &t.IdempotencyKey, &calls, &actions, &t.CreatedAt); err != nil {
 			return nil, err
 		}
 		t.ToolCalls = calls
@@ -112,7 +112,7 @@ func scanTurns(rows pgx.Rows) ([]Turn, error) {
 	return out, rows.Err()
 }
 
-const turnCols = `id, seq, conversation_id, user_id, role, text, tool_calls, actions, created_at`
+const turnCols = `id, seq, conversation_id, user_id, role, text, COALESCE(idempotency_key,'') AS idempotency_key, tool_calls, actions, created_at`
 
 // RecentTurns implements Store (oldest first).
 func (s *PGStore) RecentTurns(ctx context.Context, user, conv uuid.UUID, n int) ([]Turn, error) {

@@ -56,6 +56,27 @@ func (s *PostgresSystemStatusStore) SchedulerEvidence(ctx context.Context, now t
 	return ev, err
 }
 
+func (s *PostgresSystemStatusStore) DeviceEvidence(ctx context.Context, now time.Time) (DeviceEvidence, error) {
+	var ev DeviceEvidence
+	err := s.q.QueryRow(ctx, `SELECT
+		count(*) FILTER (WHERE revoked_at IS NULL),
+		count(*) FILTER (WHERE revoked_at IS NULL AND paused=FALSE AND last_seen_at > $1 - make_interval(secs => $2::double precision)),
+		max(last_seen_at) FILTER (WHERE revoked_at IS NULL)
+		FROM hosts`, now, DeviceLiveWindow.Seconds()).Scan(&ev.Registered, &ev.Live, &ev.LastSeen)
+	return ev, err
+}
+
+func (s *PostgresSystemStatusStore) ConnectorEvidence(ctx context.Context, now time.Time) (ConnectorEvidence, error) {
+	var ev ConnectorEvidence
+	err := s.q.QueryRow(ctx, `SELECT count(*),
+		count(*) FILTER (WHERE last_status='failed'),
+		count(*) FILTER (WHERE last_status='running'),
+		max(last_attempt_at), max(last_success_at)
+		FROM connector_sync_state WHERE last_attempt_at <= $1`, now).
+		Scan(&ev.Observed, &ev.Failed, &ev.Running, &ev.LastRun, &ev.LastOK)
+	return ev, err
+}
+
 func (s *PostgresSystemStatusStore) RecentAttempts(ctx context.Context, limit int) ([]ProviderAttempt, error) {
 	rows, err := s.q.Query(ctx, `
 		SELECT status, left(COALESCE(error_message, ''), 500), COALESCE(completed_at, started_at)

@@ -222,7 +222,7 @@ func TestShadowMorningUsesCanonicalRecordsWithoutDelivery(t *testing.T) {
 	err = env.DB.Pool.QueryRow(ctx, `SELECT count(*) FROM scheduled_operations WHERE user_id=$1
         AND op_type='brief_morning_shadow' AND status='succeeded' AND result->>'outcome'='partial'
         AND jsonb_array_length(result->'sections')=6 AND result::text NOT LIKE '%fictional priority%'
-        AND result->'sections' @> '[{"name":"approvals","state":"confirmed_empty"},{"name":"priorities","state":"unavailable"}]'`, user).Scan(&count)
+        AND result->'sections' @> '[{"name":"approvals","state":"confirmed_empty"},{"name":"priorities","state":"partial"}]'`, user).Scan(&count)
 	require.NoError(t, err)
 	require.Equal(t, 7, count)
 	require.NoError(t, env.DB.Pool.QueryRow(ctx, "SELECT count(*) FROM scheduled_operations WHERE user_id=$1 AND op_type='brief_morning'", user).Scan(&count))

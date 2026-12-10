@@ -51,11 +51,17 @@ func (r *InboxRepository) StoreEmailMessage(ctx context.Context, userID uuid.UUI
 
 // CreateAssessment stores an extracted recruiter technical assessment.
 func (r *InboxRepository) CreateAssessment(ctx context.Context, a *domain.AssessmentRecord) error {
+	return createAssessment(ctx, r.pool, a)
+}
+
+func createAssessment(ctx context.Context, q database.Querier, a *domain.AssessmentRecord) error {
 	query := `
 		INSERT INTO assessments (user_id, company, platform, role, test_url, deadline, status, inbound_event_id, created_at, updated_at)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NOW(), NOW())
+		ON CONFLICT (inbound_event_id) WHERE inbound_event_id IS NOT NULL
+		DO UPDATE SET inbound_event_id=EXCLUDED.inbound_event_id
 		RETURNING id, created_at, updated_at`
-	return r.pool.QueryRow(ctx, query,
+	return q.QueryRow(ctx, query,
 		a.UserID,
 		a.Company,
 		a.Platform,
@@ -65,6 +71,27 @@ func (r *InboxRepository) CreateAssessment(ctx context.Context, a *domain.Assess
 		string(a.Status),
 		a.InboundEventID,
 	).Scan(&a.ID, &a.CreatedAt, &a.UpdatedAt)
+}
+
+// CreateAssessmentFromEvent atomically upserts an email-derived inbound event
+// and its assessment so a retry cannot leave duplicate or unlinked records.
+func (r *InboxRepository) CreateAssessmentFromEvent(ctx context.Context, ev *domain.InboundEvent, a *domain.AssessmentRecord) error {
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("begin gmail assessment transaction: %w", err)
+	}
+	defer tx.Rollback(ctx)
+	if err := upsertInboundEvent(ctx, tx, ev); err != nil {
+		return err
+	}
+	a.InboundEventID = &ev.ID
+	if err := createAssessment(ctx, tx, a); err != nil {
+		return fmt.Errorf("persist assessment: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("commit gmail assessment transaction: %w", err)
+	}
+	return nil
 }
 
 // ListActiveAssessments returns pending assessments due at or before the given deadline cutoff.

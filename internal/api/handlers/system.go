@@ -30,10 +30,12 @@ const (
 	WorkerQueueStaleAfter    = 5 * time.Minute        // queued work older than this with no worker progress => unhealthy
 	SchedulerFreshAfter      = 5 * time.Minute        // a scheduled operation changed this recently => scheduler activity
 	ProviderFailureStreak    = 3                      // consecutive non-auth, non-timeout failures => degraded
+	DeviceLiveWindow         = 45 * time.Second       // registered hosts are live only within the protocol window
+	ConnectorFreshAfter      = 24 * time.Hour         // connector sync success is fresh for one day
 	probeTimeout             = 2 * time.Second        // per-probe context timeout
 	runnerProbeTimeout       = 3 * time.Second
 	storageProbeKey          = ".griffin-health-probe" // never written; a 404 proves reachability + auth
-	schedulerNoEvidenceLabel = "no tick record (needs system_heartbeats migration, not applied)"
+	schedulerNoEvidenceLabel = "no scheduled-operation activity observed"
 )
 
 // ComponentStatus is one component's evidence-backed health.
@@ -63,6 +65,20 @@ type SchedulerEvidence struct {
 	LastActivity *time.Time
 }
 
+type DeviceEvidence struct {
+	Registered int
+	Live       int
+	LastSeen   *time.Time
+}
+
+type ConnectorEvidence struct {
+	Observed int
+	Failed   int
+	Running  int
+	LastRun  *time.Time
+	LastOK   *time.Time
+}
+
 // ProviderAttempt is one recent finished attempt (newest first), without task identifiers.
 type ProviderAttempt struct {
 	Status  string // COMPLETED, FAILED, TIMED_OUT
@@ -79,6 +95,14 @@ type SystemStatusStore interface {
 
 type schedulerStatusStore interface {
 	SchedulerEvidence(context.Context, time.Time) (SchedulerEvidence, error)
+}
+
+type deviceStatusStore interface {
+	DeviceEvidence(context.Context, time.Time) (DeviceEvidence, error)
+}
+
+type connectorStatusStore interface {
+	ConnectorEvidence(context.Context, time.Time) (ConnectorEvidence, error)
 }
 
 // DBPinger is satisfied by *database.DB.
@@ -100,12 +124,18 @@ type SystemHandler struct {
 	bucket      string
 	instanceMgr runner.InstanceManager
 	scaleToZero bool
+	toolCount   *int
 	now         func() time.Time
 }
 
 // NewSystemHandler wires the probes. Any dependency may be nil; its component reports unknown.
-func NewSystemHandler(db DBPinger, store SystemStatusStore, st StorageProber, bucket string, im runner.InstanceManager, scaleToZero bool) *SystemHandler {
-	return &SystemHandler{db: db, store: store, storage: st, bucket: bucket, instanceMgr: im, scaleToZero: scaleToZero, now: time.Now}
+func NewSystemHandler(db DBPinger, store SystemStatusStore, st StorageProber, bucket string, im runner.InstanceManager, scaleToZero bool, registeredTools ...int) *SystemHandler {
+	h := &SystemHandler{db: db, store: store, storage: st, bucket: bucket, instanceMgr: im, scaleToZero: scaleToZero, now: time.Now}
+	if len(registeredTools) > 0 {
+		count := registeredTools[0]
+		h.toolCount = &count
+	}
+	return h
 }
 
 func stamp(t time.Time) *string {
@@ -123,8 +153,14 @@ func (h *SystemHandler) GetStatus(w http.ResponseWriter, r *http.Request) {
 	now := h.now()
 	var mu sync.Mutex
 	comps := map[string]ComponentStatus{
-		"api":       {State: StateOK, Evidence: "this API process answered the request", ObservedAt: stamp(now)},
-		"scheduler": unknownStatus(schedulerNoEvidenceLabel),
+		"api":        {State: StateOK, Evidence: "this API process answered the request", ObservedAt: stamp(now)},
+		"scheduler":  unknownStatus(schedulerNoEvidenceLabel),
+		"tools":      unknownStatus("runtime capability registry health is not yet instrumented"),
+		"coding":     unknownStatus("coding executor probe is not yet instrumented"),
+		"connectors": unknownStatus("connector sync health has not been observed"),
+	}
+	if h.toolCount != nil {
+		comps["tools"] = DeriveToolRegistry(*h.toolCount, now)
 	}
 	set := func(name string, c ComponentStatus) {
 		mu.Lock()
@@ -163,8 +199,86 @@ func (h *SystemHandler) GetStatus(w http.ResponseWriter, r *http.Request) {
 	if s, ok := h.store.(schedulerStatusStore); ok {
 		safe("scheduler", func() ComponentStatus { return h.probeScheduler(r.Context(), now, s) })
 	}
+	if s, ok := h.store.(deviceStatusStore); ok {
+		safe("devices", func() ComponentStatus { return h.probeDevices(r.Context(), now, s) })
+	}
+	if s, ok := h.store.(connectorStatusStore); ok {
+		safe("connectors", func() ComponentStatus { return h.probeConnectors(r.Context(), now, s) })
+	}
 
 	httputil.JSON(w, http.StatusOK, SystemStatusResponse{GeneratedAt: now.UTC().Format(time.RFC3339), Components: comps})
+}
+
+// DeriveToolRegistry reports only startup registration evidence. A non-empty
+// registry does not prove each tool's external runtime or permissions work.
+func DeriveToolRegistry(count int, observed time.Time) ComponentStatus {
+	if count <= 0 {
+		return ComponentStatus{StateDown, "agent tool registry is empty", stamp(observed)}
+	}
+	return ComponentStatus{StateDegraded, fmt.Sprintf("registry constructed with %d validated tool definitions; per-tool runtime health is not probed", count), stamp(observed)}
+}
+
+func (h *SystemHandler) probeDevices(parent context.Context, now time.Time, store deviceStatusStore) ComponentStatus {
+	ctx, cancel := context.WithTimeout(parent, probeTimeout)
+	defer cancel()
+	ev, err := store.DeviceEvidence(ctx, now)
+	if err != nil {
+		return unknownStatus("device evidence query failed: " + shortErr(err))
+	}
+	return DeriveDevices(ev, now)
+}
+
+func DeriveDevices(ev DeviceEvidence, now time.Time) ComponentStatus {
+	if ev.Registered == 0 {
+		return unknownStatus("no device is registered")
+	}
+	if ev.Live > 0 {
+		return ComponentStatus{StateOK, fmt.Sprintf("%d of %d registered device(s) online", ev.Live, ev.Registered), nilOr(ev.LastSeen)}
+	}
+	if ev.LastSeen == nil {
+		return ComponentStatus{StateDegraded, fmt.Sprintf("%d registered device(s), none has checked in", ev.Registered), nil}
+	}
+	age := now.Sub(*ev.LastSeen)
+	if age < 0 {
+		age = 0
+	}
+	return ComponentStatus{StateDegraded, fmt.Sprintf("%d registered device(s), none online; last check-in %s ago", ev.Registered, age.Round(time.Second)), stamp(*ev.LastSeen)}
+}
+
+func (h *SystemHandler) probeConnectors(parent context.Context, now time.Time, store connectorStatusStore) ComponentStatus {
+	ctx, cancel := context.WithTimeout(parent, probeTimeout)
+	defer cancel()
+	ev, err := store.ConnectorEvidence(ctx, now)
+	if err != nil {
+		return unknownStatus("connector evidence query failed: " + shortErr(err))
+	}
+	return DeriveConnectors(ev, now)
+}
+
+func DeriveConnectors(ev ConnectorEvidence, now time.Time) ComponentStatus {
+	if ev.Observed == 0 {
+		return unknownStatus("no connector sync has been observed")
+	}
+	if ev.Running > 0 {
+		return ComponentStatus{StateDegraded, fmt.Sprintf("%d of %d observed connector sync(s) currently running", ev.Running, ev.Observed), nilOr(ev.LastRun)}
+	}
+	if ev.Failed >= ev.Observed && ev.LastOK == nil {
+		return ComponentStatus{StateDown, fmt.Sprintf("latest sync failed for all %d observed connector(s)", ev.Observed), nilOr(ev.LastRun)}
+	}
+	if ev.Failed > 0 {
+		return ComponentStatus{StateDegraded, fmt.Sprintf("latest sync failed for %d of %d observed connector(s)", ev.Failed, ev.Observed), nilOr(ev.LastRun)}
+	}
+	if ev.LastOK == nil {
+		return ComponentStatus{StateDegraded, "no successful connector sync recorded yet", nilOr(ev.LastRun)}
+	}
+	age := now.Sub(*ev.LastOK)
+	if age < 0 {
+		age = 0
+	}
+	if age > ConnectorFreshAfter {
+		return ComponentStatus{StateDegraded, fmt.Sprintf("last connector sync succeeded %s ago", age.Round(time.Second)), stamp(*ev.LastOK)}
+	}
+	return ComponentStatus{StateOK, fmt.Sprintf("%d observed connector(s); latest sync succeeded %s ago", ev.Observed, age.Round(time.Second)), stamp(*ev.LastOK)}
 }
 
 func (h *SystemHandler) probeScheduler(parent context.Context, now time.Time, store schedulerStatusStore) ComponentStatus {

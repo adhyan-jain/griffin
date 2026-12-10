@@ -146,6 +146,35 @@ func (r *PostgresTaskQualityRepository) Get(ctx context.Context, userID, taskID 
 	return &q, nil
 }
 
+// GetForTasks retrieves the newest quality verdict for each requested task in one query.
+func (r *PostgresTaskQualityRepository) GetForTasks(ctx context.Context, userID uuid.UUID, taskIDs []uuid.UUID) (map[uuid.UUID]*domain.TaskQuality, error) {
+	out := make(map[uuid.UUID]*domain.TaskQuality, len(taskIDs))
+	if len(taskIDs) == 0 {
+		return out, nil
+	}
+	rows, err := r.pool.Query(ctx, `SELECT DISTINCT ON (task_id) task_id,user_id,seq,score,verdict,reasons,scorer,created_at
+		FROM task_quality WHERE user_id=$1 AND task_id=ANY($2::uuid[]) ORDER BY task_id,seq DESC`, userID, taskIDs)
+	if err != nil {
+		return nil, fmt.Errorf("get task qualities: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var q domain.TaskQuality
+		var reasons []byte
+		if err := rows.Scan(&q.TaskID, &q.UserID, &q.Seq, &q.Score, &q.Verdict, &reasons, &q.Scorer, &q.CreatedAt); err != nil {
+			return nil, err
+		}
+		if len(reasons) > 0 {
+			_ = json.Unmarshal(reasons, &q.Reasons)
+		}
+		if q.Reasons == nil {
+			q.Reasons = []string{}
+		}
+		out[q.TaskID] = &q
+	}
+	return out, rows.Err()
+}
+
 // ListDegraded retrieves recent degraded quality records for an owner.
 func (r *PostgresTaskQualityRepository) ListDegraded(ctx context.Context, userID uuid.UUID, limit int) ([]*domain.TaskQuality, error) {
 	if limit <= 0 || limit > 100 {

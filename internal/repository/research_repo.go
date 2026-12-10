@@ -31,6 +31,12 @@ const researchRunColumns = `id, user_id, playbook, objective, depth, status, pla
 	round, pending_queries, executed_queries, pending_urls, seen_urls, stop_reason, next_step_index, revision,
 	created_at, updated_at, completed_at`
 
+const researchRunSummaryColumns = `id, user_id, playbook, objective, depth, status,
+	NULL::jsonb, NULL::jsonb, NULL::jsonb, budget_config, progress_metrics, NULL::jsonb,
+	NULL::jsonb, COALESCE(NULL::text,''), NULL::jsonb, error_message,
+	round, NULL::jsonb, NULL::jsonb, NULL::jsonb, NULL::jsonb, stop_reason, next_step_index, revision,
+	created_at, updated_at, completed_at`
+
 // runJSON is a run's JSON columns, marshalled once so every write reports a marshalling error.
 type runJSON struct {
 	plan, ctx, constraints, budget, metrics, findings, questions, structured []byte
@@ -253,12 +259,20 @@ func (r *ResearchRepository) TransitionRun(ctx context.Context, userID, runID uu
 
 // ListRuns lists recent research runs for a user.
 func (r *ResearchRepository) ListRuns(ctx context.Context, userID uuid.UUID, limit int) ([]*domain.ResearchRun, error) {
+	return r.ListRunsBefore(ctx, userID, limit, nil, nil)
+}
+
+// ListRunsBefore returns one stable, newest-first page of runs.
+func (r *ResearchRepository) ListRunsBefore(ctx context.Context, userID uuid.UUID, limit int, before *time.Time, beforeID *uuid.UUID) ([]*domain.ResearchRun, error) {
 	if limit <= 0 {
 		limit = 20
 	}
 	rows, err := r.pool.Query(ctx,
-		`SELECT `+researchRunColumns+` FROM research_runs WHERE user_id = $1 ORDER BY created_at DESC LIMIT $2`,
-		userID, limit)
+		`SELECT `+researchRunColumns+` FROM research_runs
+		 WHERE user_id = $1
+		   AND ($3::timestamptz IS NULL OR (created_at,id) < ($3::timestamptz,$4::uuid))
+		 ORDER BY created_at DESC,id DESC LIMIT $2`,
+		userID, limit, before, beforeID)
 	if err != nil {
 		return nil, fmt.Errorf("list research runs: %w", err)
 	}
@@ -269,6 +283,32 @@ func (r *ResearchRepository) ListRuns(ctx context.Context, userID uuid.UUID, lim
 		run, err := scanRun(rows)
 		if err != nil {
 			return nil, fmt.Errorf("scan research run: %w", err)
+		}
+		runs = append(runs, run)
+	}
+	return runs, rows.Err()
+}
+
+// ListRunSummariesBefore returns compact history rows. The selected run's full state remains available through GetRun.
+func (r *ResearchRepository) ListRunSummariesBefore(ctx context.Context, userID uuid.UUID, limit int, before *time.Time, beforeID *uuid.UUID) ([]*domain.ResearchRun, error) {
+	if limit <= 0 {
+		limit = 20
+	}
+	rows, err := r.pool.Query(ctx,
+		`SELECT `+researchRunSummaryColumns+` FROM research_runs
+		 WHERE user_id = $1
+		   AND ($3::timestamptz IS NULL OR (created_at,id) < ($3::timestamptz,$4::uuid))
+		 ORDER BY created_at DESC,id DESC LIMIT $2`,
+		userID, limit, before, beforeID)
+	if err != nil {
+		return nil, fmt.Errorf("list research run summaries: %w", err)
+	}
+	defer rows.Close()
+	var runs []*domain.ResearchRun
+	for rows.Next() {
+		run, err := scanRun(rows)
+		if err != nil {
+			return nil, fmt.Errorf("scan research run summary: %w", err)
 		}
 		runs = append(runs, run)
 	}

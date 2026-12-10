@@ -89,6 +89,45 @@ func (r *PostgresApprovalRepository) ListApprovals(ctx context.Context, userID u
 	return approvals, nil
 }
 
+// CountApprovals returns an exact owner-scoped count without transferring action payloads.
+func (r *PostgresApprovalRepository) CountApprovals(ctx context.Context, userID uuid.UUID, status *domain.ApprovalStatus) (int64, error) {
+	var count int64
+	if err := r.pool.QueryRow(ctx, `SELECT COUNT(*) FROM approvals WHERE user_id=$1 AND ($2::approval_status IS NULL OR status=$2)`, userID, status).Scan(&count); err != nil {
+		return 0, fmt.Errorf("count approvals: %w", err)
+	}
+	return count, nil
+}
+
+// ListApprovalsBefore returns one stable, owner-scoped review page.
+func (r *PostgresApprovalRepository) ListApprovalsBefore(ctx context.Context, userID uuid.UUID, status *domain.ApprovalStatus, limit int, before *time.Time, beforeID *uuid.UUID) ([]*domain.Approval, error) {
+	if limit <= 0 || limit > 100 {
+		limit = 50
+	}
+	rows, err := r.pool.Query(ctx, `
+		SELECT id,user_id,task_id,action_type,risk_level,summary,action_payload,
+		       status,decided_by,decision_reason,decided_at,expires_at,created_at,updated_at
+		FROM approvals
+		WHERE user_id=$1 AND ($2::approval_status IS NULL OR status=$2)
+		  AND ($4::timestamptz IS NULL OR (created_at,id) < ($4::timestamptz,$5::uuid))
+		ORDER BY created_at DESC,id DESC LIMIT $3`, userID, status, limit, before, beforeID)
+	if err != nil {
+		return nil, fmt.Errorf("list approval page: %w", err)
+	}
+	defer rows.Close()
+	var approvals []*domain.Approval
+	for rows.Next() {
+		var a domain.Approval
+		if err := rows.Scan(
+			&a.ID, &a.UserID, &a.TaskID, &a.ActionType, &a.RiskLevel, &a.Summary, &a.ActionPayload,
+			&a.Status, &a.DecidedBy, &a.DecisionReason, &a.DecidedAt, &a.ExpiresAt, &a.CreatedAt, &a.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		approvals = append(approvals, &a)
+	}
+	return approvals, rows.Err()
+}
+
 func (r *PostgresApprovalRepository) RespondToApproval(ctx context.Context, id uuid.UUID, userID uuid.UUID, approved bool, reason string) (*domain.Approval, error) {
 	tx, err := r.pool.Begin(ctx)
 	if err != nil {

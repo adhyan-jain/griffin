@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/griffin/core/internal/inference"
 	"github.com/griffin/core/internal/policy"
 	"github.com/griffin/core/internal/provider/gemini"
 	"github.com/griffin/core/internal/system1"
@@ -34,6 +35,7 @@ type Input struct {
 	ConversationID uuid.UUID
 	Message        string
 	Origin         Origin
+	IdempotencyKey *string
 	ClientHistory  []HistoryTurn
 }
 
@@ -51,9 +53,12 @@ type Result struct {
 
 // Agent runs the tool loop.
 type Agent struct {
-	Model    Model
-	Store    Store
-	Registry *Registry
+	Model Model
+	// NoProviderFallback prevents callers from silently switching to an
+	// unbudgeted legacy inference path after this selected provider fails.
+	NoProviderFallback bool
+	Store              Store
+	Registry           *Registry
 	// Approvals holds an external action for the owner when the run is scheduled.
 	Approvals ApprovalHolder
 	// PermissionMemory checks learned rules for auto-approving scheduled runs.
@@ -69,6 +74,8 @@ type Agent struct {
 	Deadline  time.Duration
 	Logger    *slog.Logger
 }
+
+func (a *Agent) ProviderFailureIsTerminal() bool { return a != nil && a.NoProviderFallback }
 
 func (a *Agent) now() time.Time {
 	if a.Now != nil {
@@ -94,15 +101,19 @@ type run struct {
 	gFirst, gFinal int
 	// sawUntrusted is set once a tool in this turn returned open-web or other untrusted text.
 	sawUntrusted bool
+	skipSummary  bool
 }
 
 // Run answers one message. Nothing is stored when it returns an error, so the caller can fall back cleanly.
 func (a *Agent) Run(ctx context.Context, in Input) (*Result, error) {
-	if a.Model == nil {
-		return nil, fmt.Errorf("agent: inference provider unavailable")
-	}
 	if in.Origin == "" {
 		return nil, fmt.Errorf("agent: the caller must set the origin")
+	}
+	if a.Model == nil {
+		// Without a model only the deterministic LinkedIn scan route can answer; fail before reading any state otherwise.
+		if _, direct := linkedinScanIntent(in.Message); !direct || in.Origin != OriginOwnerChat {
+			return nil, fmt.Errorf("agent: inference provider unavailable")
+		}
 	}
 	deadline := a.Deadline
 	if deadline <= 0 {
@@ -144,7 +155,31 @@ func (a *Agent) Run(ctx context.Context, in Input) (*Result, error) {
 	if userTurnRecorded {
 		userTurnID = uuid.Nil
 	}
-	rs := &run{call: &Call{UserID: in.UserID, Origin: in.Origin, Now: now, TurnID: userTurnID, conv: conv}}
+	rs := &run{call: &Call{UserID: in.UserID, Origin: in.Origin, Now: now, TurnID: userTurnID, IdempotencyKey: in.IdempotencyKey, conv: conv}}
+	if in.Origin == OriginOwnerChat {
+		if args, ok := linkedinScanIntent(in.Message); ok {
+			if a.Registry == nil || a.Registry.Get("scan_linkedin_feed") == nil {
+				return nil, fmt.Errorf("agent: LinkedIn scrolling is not configured")
+			}
+			rs.skipSummary = true
+			var toolArgs map[string]any
+			if err := json.Unmarshal(args, &toolArgs); err != nil {
+				return nil, fmt.Errorf("agent: invalid LinkedIn scan request")
+			}
+			call := gemini.FunctionCall{ID: uuid.NewString(), Name: "scan_linkedin_feed", Args: toolArgs}
+			response := a.execute(ctx, rs, call)
+			if message, ok := response["result"].(string); ok {
+				return a.finish(ctx, in, conv, rs, userTurnID, message)
+			}
+			if message, ok := response["error"].(string); ok {
+				return a.finish(ctx, in, conv, rs, userTurnID, "I couldn't queue the LinkedIn scan: "+message)
+			}
+			return nil, fmt.Errorf("agent: LinkedIn scan returned an invalid result")
+		}
+	}
+	if a.Model == nil {
+		return nil, fmt.Errorf("agent: inference provider unavailable")
+	}
 	system := a.systemPrompt(ctx, conv, rs, now)
 	rs.evidence.WriteString(in.Message + "\n" + system + "\n")
 	var contents []gemini.Content
@@ -173,7 +208,8 @@ func (a *Agent) Run(ctx context.Context, in Input) (*Result, error) {
 			last := &contents[len(contents)-1]
 			last.Parts = append(last.Parts, gemini.Part{Text: lastRoundNote})
 		}
-		rep, err := a.Model.Generate(ctx, system, contents, roundDecls)
+		modelCtx := inference.WithIdentity(ctx, in.UserID, uuid.New(), conv.ID)
+		rep, err := a.Model.Generate(modelCtx, system, contents, roundDecls)
 		if err != nil {
 			return nil, err
 		}
@@ -187,7 +223,7 @@ func (a *Agent) Run(ctx context.Context, in Input) (*Result, error) {
 				} else {
 					resp = a.execute(ctx, rs, c)
 				}
-				parts = append(parts, gemini.Part{FunctionResponse: &gemini.FunctionResponse{Name: c.Name, Response: resp}})
+				parts = append(parts, gemini.Part{FunctionResponse: &gemini.FunctionResponse{ID: c.ID, Name: c.Name, Response: resp}})
 			}
 			contents = append(contents, gemini.Content{Role: "user", Parts: parts})
 			if rs.handoff != nil {
@@ -236,7 +272,11 @@ func (a *Agent) finish(ctx context.Context, in Input, conv *Conversation, rs *ru
 		return nil, err
 	}
 	if userTurnID != uuid.Nil {
-		if err := a.Store.AppendTurn(ctx, &Turn{ID: userTurnID, ConversationID: conv.ID, UserID: in.UserID, Role: "user", Text: in.Message}); err != nil {
+		idempotencyKey := ""
+		if in.IdempotencyKey != nil {
+			idempotencyKey = *in.IdempotencyKey
+		}
+		if err := a.Store.AppendTurn(ctx, &Turn{ID: userTurnID, ConversationID: conv.ID, UserID: in.UserID, Role: "user", Text: in.Message, IdempotencyKey: idempotencyKey}); err != nil {
 			return nil, err
 		}
 	}
@@ -248,7 +288,9 @@ func (a *Agent) finish(ctx context.Context, in Input, conv *Conversation, rs *ru
 	for _, act := range rs.actions {
 		views = append(views, act.View())
 	}
-	a.summarize(ctx, conv)
+	if !rs.skipSummary {
+		a.summarize(ctx, conv)
+	}
 	return &Result{ConversationID: conv.ID, Reply: reply, Actions: views, Handoff: rs.handoff, Wake: rs.wake, GroundingFirst: rs.gFirst, GroundingFinal: rs.gFinal}, nil
 }
 

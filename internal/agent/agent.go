@@ -93,8 +93,10 @@ type Call struct {
 	Origin Origin
 	Now    time.Time
 	TurnID uuid.UUID
-	TaskID *uuid.UUID
-	conv   *Conversation
+	// IdempotencyKey binds owner-issued tool work to the originating API request.
+	IdempotencyKey *string
+	TaskID         *uuid.UUID
+	conv           *Conversation
 }
 
 // Seen reports whether a read tool (or the context) showed this id in this conversation.
@@ -241,6 +243,7 @@ type Turn struct {
 	UserID         uuid.UUID
 	Role           string // "user" or "assistant"
 	Text           string
+	IdempotencyKey string
 	ToolCalls      json.RawMessage
 	Actions        []Action
 	CreatedAt      time.Time

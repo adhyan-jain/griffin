@@ -313,6 +313,7 @@ func NewServer(deps ServerDependencies) *Server {
 		approvalHandler = approvalHandler.WithBrain(deps.VoiceBrain)
 	}
 	mux.Handle("GET /api/v1/approvals", userAuth(http.HandlerFunc(approvalHandler.ListApprovals)))
+	mux.Handle("GET /api/v1/approvals/count", userAuth(http.HandlerFunc(approvalHandler.CountApprovals)))
 	mux.Handle("POST /api/v1/approvals/{id}/respond", userAuth(http.HandlerFunc(approvalHandler.RespondApproval)))
 	mux.Handle("PATCH /api/v1/approvals/{id}", userAuth(http.HandlerFunc(approvalHandler.EditApproval)))
 	mux.Handle("POST /api/v1/approvals/{id}/chat", userAuth(http.HandlerFunc(approvalHandler.ReviseApproval)))
@@ -448,6 +449,7 @@ func NewServer(deps ServerDependencies) *Server {
 	if deps.GmailSyncer != nil || deps.InboxRepo != nil {
 		inboxHandler := handlers.NewInboxHandler(deps.GmailSyncer, deps.InboxRepo)
 		mux.Handle("POST /api/v1/inbox/sync", userAuth(http.HandlerFunc(inboxHandler.Sync)))
+		mux.Handle("GET /api/v1/inbox/sync-state", userAuth(http.HandlerFunc(inboxHandler.SyncState)))
 		mux.Handle("GET /api/v1/inbox/assessments", userAuth(http.HandlerFunc(inboxHandler.Assessments)))
 	}
 
@@ -717,7 +719,16 @@ func NewServer(deps ServerDependencies) *Server {
 		statusStorage = deps.StorageService.Provider()
 		statusBucket = deps.StorageService.Bucket()
 	}
-	systemHandler := handlers.NewSystemHandler(statusDB, statusStore, statusStorage, statusBucket, deps.InstanceMgr, scaleToZero)
+	registeredTools := -1
+	if a, ok := deps.Agent.(*agent.Agent); ok && a != nil && a.Registry != nil {
+		registeredTools = len(a.Registry.Names())
+	}
+	var systemHandler *handlers.SystemHandler
+	if registeredTools < 0 {
+		systemHandler = handlers.NewSystemHandler(statusDB, statusStore, statusStorage, statusBucket, deps.InstanceMgr, scaleToZero)
+	} else {
+		systemHandler = handlers.NewSystemHandler(statusDB, statusStore, statusStorage, statusBucket, deps.InstanceMgr, scaleToZero, registeredTools)
+	}
 	mux.Handle("GET /api/v1/system/status", userAuth(http.HandlerFunc(systemHandler.GetStatus)))
 
 	// Capability readiness: which proactive integrations are wired in this process. Booleans only,

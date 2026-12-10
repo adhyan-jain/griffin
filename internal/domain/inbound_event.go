@@ -23,6 +23,7 @@ type InboundEvent struct {
 	ID           uuid.UUID       `json:"id"`
 	UserID       uuid.UUID       `json:"user_id"`
 	Source       string          `json:"source"`
+	SourceRef    string          `json:"source_ref,omitempty"`
 	PackageName  string          `json:"package_name"`
 	Category     EventCategory   `json:"category"`
 	Title        string          `json:"title"`

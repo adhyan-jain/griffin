@@ -56,7 +56,7 @@ func (e *Executor) runLinkedIn(ctx context.Context, task *domain.Task, ls *domai
 		return fail(errors.New("permissions are not configured on this host, so nothing can run"), false)
 	}
 	if e.LinkedIn == nil || e.LinkedIn.Scan.Laptop == nil && e.LinkedIn.Scan.Phone == nil {
-		return fail(errors.New("this host cannot scan LinkedIn (needs GEMINI_API_KEY, and a signed-in laptop browser or a phone)"), false)
+		return fail(errors.New("this host cannot scroll LinkedIn (needs a signed-in laptop browser or a connected phone)"), false)
 	}
 	if stop := e.linkedInGate(ctx, task, ls.ApprovalActionType(), ls.Summary()); stop != nil {
 		return stop, nil
@@ -69,6 +69,9 @@ func (e *Executor) runLinkedIn(ctx context.Context, task *domain.Task, ls *domai
 	if err != nil {
 		if errors.Is(runCtx.Err(), context.DeadlineExceeded) {
 			return fail(fmt.Errorf("the LinkedIn scan ran past its %v limit and was stopped", LinkedInDeadline(ls.Minutes)), false)
+		}
+		if errors.Is(err, linkedin.ErrFeedNotObserved) {
+			return fail(fmt.Errorf("%w; check that LinkedIn is signed in on the host and that the feed is visible, then try again", err), false)
 		}
 		return fail(err, true)
 	}

@@ -54,6 +54,7 @@ const DEPTH_OPTIONS: { id: ResearchDepth; label: string; desc: string }[] = (
     ["comprehensive", "Comprehensive"],
   ] as const
 ).map(([id, label]) => ({ id, label, desc: depthDescription(id) }));
+const RUNS_PAGE_SIZE = 8;
 
 const PLAYBOOK_OPTIONS: { id: ResearchPlaybook; label: string; desc: string }[] = [
   { id: "generic", label: "General Research", desc: "Open-ended exploratory investigation" },
@@ -109,6 +110,7 @@ const PHASES = [
 
 export default function ResearchWorkspacePage() {
   const [runs, setRuns] = useState<ResearchRun[]>([]);
+  const [selectedRunDetail, setSelectedRunDetail] = useState<ResearchRun | null>(null);
   const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
   const [evidence, setEvidence] = useState<EvidenceItem[]>([]);
   const [objective, setObjective] = useState("");
@@ -120,26 +122,44 @@ export default function ResearchWorkspacePage() {
   const [runsLoaded, setRunsLoaded] = useState(false);
   const [evidenceLoading, setEvidenceLoading] = useState(false);
   const [evidenceError, setEvidenceError] = useState<string | null>(null);
+  const [hasMoreRuns, setHasMoreRuns] = useState(false);
+  const [loadingMoreRuns, setLoadingMoreRuns] = useState(false);
 
   // The run whose evidence is on screen; a response for any other run is stale and dropped.
   const activeIdRef = useRef<string | null>(null);
+  const runDetailRef = useRef<ResearchRun | null>(null);
 
   const { refresh } = usePolling(
     async (signal) => {
       try {
-        const list = await api.listResearchRuns({ signal });
-        setRuns(list);
+        const list = await api.listResearchRuns({ limit: RUNS_PAGE_SIZE, summary: true }, { signal });
+        setRuns((currentRuns) => {
+          const byID = new Map(currentRuns.map((run) => [run.id, run]));
+          for (const run of list) byID.set(run.id, run);
+          return [...byID.values()].sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
+        });
+        if (runs.length < RUNS_PAGE_SIZE) setHasMoreRuns(list.length === RUNS_PAGE_SIZE);
         setRunsLoaded(true);
         setSelectedRunId((cur) => cur ?? list[0]?.id ?? null);
         setError(null);
         const id = activeIdRef.current;
         const current = list.find((r) => r.id === id);
-        // Keep evidence fresh while the run can still gather more.
-        if (id && current && runControls(current.status).cancel) {
-          const ev = await api.getResearchEvidence(id, { signal });
-          if (activeIdRef.current === id) {
-            setEvidence(ev);
-            setEvidenceError(null);
+        if (id && current) {
+          const existing = runDetailRef.current;
+          if (!existing || existing.id !== id || Date.parse(existing.updated_at) < Date.parse(current.updated_at)) {
+            const detail = await api.getResearchRun(id, { signal });
+            if (activeIdRef.current === id) {
+              runDetailRef.current = detail;
+              setSelectedRunDetail(detail);
+            }
+          }
+          // Evidence is refreshed while the run can still gather more.
+          if (runControls(current.status).cancel) {
+            const ev = await api.getResearchEvidence(id, { signal });
+            if (activeIdRef.current === id) {
+              setEvidence(ev);
+              setEvidenceError(null);
+            }
           }
         }
       } catch (e) {
@@ -148,31 +168,64 @@ export default function ResearchWorkspacePage() {
         }
       }
     },
-    { intervalMs: 4000 },
+    { intervalMs: 15000 },
   );
 
-  const selectedRun = runs.find((r) => r.id === selectedRunId) ?? runs[0] ?? null;
-  const effectiveId = selectedRun?.id ?? null;
+  const loadMoreRuns = async () => {
+    if (loadingMoreRuns || runs.length === 0) return;
+    const last = runs[runs.length - 1];
+    setLoadingMoreRuns(true);
+    try {
+      const next = await api.listResearchRuns({
+        limit: RUNS_PAGE_SIZE,
+        summary: true,
+        before: { createdAt: last.created_at, id: last.id },
+      });
+      setRuns((currentRuns) => {
+        const byID = new Map(currentRuns.map((run) => [run.id, run]));
+        for (const run of next) byID.set(run.id, run);
+        return [...byID.values()].sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
+      });
+      setHasMoreRuns(next.length === RUNS_PAGE_SIZE);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Could not load older research runs.");
+    } finally {
+      setLoadingMoreRuns(false);
+    }
+  };
+
+  const selectedSummary = runs.find((r) => r.id === selectedRunId) ?? runs[0] ?? null;
+  const effectiveId = selectedSummary?.id ?? null;
+  const selectedRunDetailsLoaded = selectedRunDetail?.id === effectiveId;
+  const selectedRun = selectedRunDetailsLoaded ? selectedRunDetail : selectedSummary;
 
   // Fetch evidence as soon as a run is selected, and clear the previous run's evidence.
   useEffect(() => {
     activeIdRef.current = effectiveId;
     setEvidence([]);
     setEvidenceError(null);
+    runDetailRef.current = null;
+    setSelectedRunDetail(null);
     if (!effectiveId) {
       setEvidenceLoading(false);
       return;
     }
     const ctrl = new AbortController();
     setEvidenceLoading(true);
-    api
-      .getResearchEvidence(effectiveId, { signal: ctrl.signal })
-      .then((ev) => {
-        if (activeIdRef.current === effectiveId) setEvidence(ev);
+    Promise.all([
+      api.getResearchRun(effectiveId, { signal: ctrl.signal }),
+      api.getResearchEvidence(effectiveId, { signal: ctrl.signal }),
+    ])
+      .then(([detail, ev]) => {
+        if (activeIdRef.current === effectiveId) {
+          runDetailRef.current = detail;
+          setSelectedRunDetail(detail);
+          setEvidence(ev);
+        }
       })
       .catch((e) => {
         if (!ctrl.signal.aborted && activeIdRef.current === effectiveId) {
-          setEvidenceError(e instanceof Error ? e.message : "Failed to load evidence");
+          setEvidenceError(e instanceof Error ? e.message : "Failed to load selected run details");
         }
       })
       .finally(() => {
@@ -196,6 +249,8 @@ export default function ResearchWorkspacePage() {
       toast.success("Research run started");
       setObjective("");
       setSelectedRunId(created.id);
+      runDetailRef.current = created;
+      setSelectedRunDetail(created);
       setRuns((prev) => [created, ...prev]);
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Could not launch research run");
@@ -475,7 +530,9 @@ export default function ResearchWorkspacePage() {
                   <h4 className="mb-3 flex items-center gap-2 text-sm font-semibold tracking-tight">
                     <ShieldCheck className="size-4 text-primary" /> Findings (check each status)
                   </h4>
-                  {selectedRun.findings && selectedRun.findings.length > 0 ? (
+                  {!selectedRunDetailsLoaded ? (
+                    <p className="text-xs text-muted-foreground">Loading selected run details...</p>
+                  ) : selectedRun.findings && selectedRun.findings.length > 0 ? (
                     <div className="space-y-3">
                       {selectedRun.findings.map((f, i) => (
                         <div
@@ -663,6 +720,11 @@ export default function ResearchWorkspacePage() {
                     <ChevronRight className="size-4 shrink-0 text-muted-foreground" />
                   </button>
                 ))}
+                {hasMoreRuns && (
+                  <Button className="h-10 w-full" variant="outline" disabled={loadingMoreRuns} onClick={() => void loadMoreRuns()}>
+                    {loadingMoreRuns ? "Loading..." : `Load ${RUNS_PAGE_SIZE} older runs`}
+                  </Button>
+                )}
               </div>
             </div>
           </div>

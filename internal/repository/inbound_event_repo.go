@@ -22,6 +22,10 @@ func NewInboundEventRepository(pool database.Querier) *InboundEventRepository {
 
 // Create inserts a new inbound event record into inbound_events.
 func (r *InboundEventRepository) Create(ctx context.Context, ev *domain.InboundEvent) error {
+	return upsertInboundEvent(ctx, r.pool, ev)
+}
+
+func upsertInboundEvent(ctx context.Context, q database.Querier, ev *domain.InboundEvent) error {
 	payloadBytes := ev.Payload
 	if len(payloadBytes) == 0 {
 		payloadBytes = []byte("{}")
@@ -31,12 +35,18 @@ func (r *InboundEventRepository) Create(ctx context.Context, ev *domain.InboundE
 		linksBytes = []byte("[]")
 	}
 	query := `
-		INSERT INTO inbound_events (user_id, source, package_name, category, title, text, actionable, triage_action, payload, created_at, triage_class, triage_p, deadline_at, links)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, COALESCE(NULLIF($10, '0001-01-01 00:00:00+00'::timestamptz), NOW()), $11, $12, $13, $14)
+		INSERT INTO inbound_events (user_id, source, source_ref, package_name, category, title, text, actionable, triage_action, payload, created_at, triage_class, triage_p, deadline_at, links)
+		VALUES ($1, $2, NULLIF($3,''), $4, $5, $6, $7, $8, $9, $10, COALESCE(NULLIF($11, '0001-01-01 00:00:00+00'::timestamptz), NOW()), $12, $13, $14, $15)
+		ON CONFLICT (user_id, source, source_ref) WHERE source_ref IS NOT NULL
+		DO UPDATE SET package_name=EXCLUDED.package_name, category=EXCLUDED.category, title=EXCLUDED.title,
+			text=EXCLUDED.text, actionable=EXCLUDED.actionable, triage_action=EXCLUDED.triage_action,
+			payload=EXCLUDED.payload, triage_class=EXCLUDED.triage_class, triage_p=EXCLUDED.triage_p,
+			deadline_at=EXCLUDED.deadline_at, links=EXCLUDED.links
 		RETURNING id, created_at`
-	err = r.pool.QueryRow(ctx, query,
+	err = q.QueryRow(ctx, query,
 		ev.UserID,
 		ev.Source,
+		ev.SourceRef,
 		ev.PackageName,
 		string(ev.Category),
 		ev.Title,

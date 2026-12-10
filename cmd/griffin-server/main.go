@@ -198,6 +198,11 @@ func main() {
 
 	// 6. Initialize Task Engine, Manager Registry & Agent Factory
 	engine := service.NewTaskEngine(taskRepo, approvalRepo, logger)
+	completionEffects := &service.CompletionEffects{
+		Repo:    repository.NewCompletionEffectRepository(repoDB),
+		Handler: engine,
+		Logger:  logger,
+	}
 	engine.SetQualityScorer(taskQualityRepo, system1.NewScorer())
 	// An application the owner approves is added to the Applied tracker.
 	appliedLists := &service.TrackerLists{Store: storageService, Tasks: taskRepo, Logger: logger}
@@ -241,7 +246,7 @@ func main() {
 	})
 	engine.OnSubmitFinished(appliedLists.RecordSubmitted)
 	engine.OnDMFinished(appliedLists.RecordDM)
-	engine.OnPostingMissing(appliedLists.CloseListing)
+	engine.OnPostingMissingEffect(appliedLists.CloseListingEffect)
 	mgrReg := manager.NewDefaultRegistry()
 	agentFactory := service.NewAgentFactoryService(workerDefRepo, mgrReg, logger)
 	var senders []notify.Sender
@@ -417,6 +422,7 @@ func main() {
 				Prep:              prepRoutine,
 				GitHubLogin:       cfg.GitHubLogin,
 				CommunityReplies:  communityReplier(cfg),
+				CompletionEffects: completionEffects,
 				OnTaskFinished: func(hookCtx context.Context, taskID uuid.UUID) {
 					if err := jjOrchestrator.ReconcileByChildTask(hookCtx, taskID); err != nil {
 						logger.Warn("Orchestration reconcile after task finish failed", "task_id", taskID, "error", err)
@@ -479,10 +485,11 @@ func main() {
 	})
 	inboundRepo := repository.NewInboundEventRepository(repoDB)
 	inboxRepo := repository.NewInboxRepository(repoDB)
+	connectorSyncRepo := repository.NewConnectorSyncRepository(repoDB, userTx)
 	discoveryRepo := repository.NewDiscoveryRepository(repoDB)
 	s1Triage, _ := system1.NewTriage()
 	triage := &service.InboundTriageService{Events: inboundRepo, Outreach: outreachRepo, Sender: dsaCoach.Sender, Triage: s1Triage}
-	gmailSyncer := &service.GmailSyncer{InboxRepo: inboxRepo, Events: inboundRepo, Triage: triage, Tasks: taskRepo, Logger: logger}
+	gmailSyncer := &service.GmailSyncer{InboxRepo: inboxRepo, Triage: triage, Tasks: taskRepo, SyncState: connectorSyncRepo, Logger: logger}
 	jobDiscovery := &service.JobDiscoveryService{
 		DiscoveryRepo: discoveryRepo,
 		Pipeline:      &service.OpportunityPipeline{Tasks: taskRepo, Profiles: ownerProfiles},
@@ -587,7 +594,7 @@ func main() {
 	}
 
 	usageRepo := repository.NewPostgresUsageRepository(repoDB)
-	chatAgent := buildChatAgent(cfg, repoDB, engine, approvalRepo, repository.NewPostgresScheduleRepository(repoDB), reminders, ownerProfiles, storageService, listingRepo, chatExtras{Research: researchEngine, ResearchRepo: researchRepo, Briefer: briefer, Dsa: dsaCoach, Roadblocks: roadblocks, MemoryDocs: memoryDocs, UsageRepo: usageRepo}, permissionMemory)
+	chatAgent := buildChatAgent(cfg, repoDB, engine, approvalRepo, repository.NewPostgresScheduleRepository(repoDB), reminders, ownerProfiles, storageService, listingRepo, chatExtras{Research: researchEngine, ResearchRepo: researchRepo, Briefer: briefer, Dsa: dsaCoach, Roadblocks: roadblocks, MemoryDocs: memoryDocs, UsageRepo: usageRepo}, permissionMemory, userTx)
 	var server *api.Server
 	if runAPI {
 		// 10. HTTP API Server

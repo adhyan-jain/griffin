@@ -23,12 +23,15 @@ export async function runAgain(t: Task): Promise<Task | null> {
     await api.submitOrchestratorRequest(t.goal, t.priority);
     return null;
   }
+  // Task list payloads are intentionally compact. Fetch the full record only when the owner
+  // explicitly asks to run it again, so large inputs are not transferred on every list refresh.
+  const full = await api.getTask(t.id);
   return api.createTask({
-    goal: t.goal,
-    title: t.title,
-    manager_domain: t.manager_domain,
-    priority: t.priority,
-    input_payload: t.input_payload as Record<string, unknown>,
+    goal: full.goal,
+    title: full.title,
+    manager_domain: full.manager_domain,
+    priority: full.priority,
+    input_payload: full.input_payload as Record<string, unknown>,
   });
 }
 

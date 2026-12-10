@@ -66,6 +66,8 @@ const inTab = (t: OutreachTarget, tab: Tab) =>
   (tab === "sent" && t.status === "sent") ||
   (tab === "replied" && t.status === "replied") ||
   (tab === "followups" && t.status === "followup_due");
+const statusForTab = (tab: Tab): OutreachStatus | undefined =>
+  tab === "approve" ? "drafted" : tab === "sent" ? "sent" : tab === "replied" ? "replied" : tab === "followups" ? "followup_due" : undefined;
 
 const LABEL: Record<OutreachStatus, string> = {
   found: "Found",
@@ -103,6 +105,8 @@ export default function OutreachPage() {
   const [campaigns, setCampaigns] = useState<OutreachCampaign[] | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
   const [targets, setTargets] = useState<OutreachTarget[] | null>(null);
+  const [targetsHaveMore, setTargetsHaveMore] = useState(true);
+  const [loadingOlderTargets, setLoadingOlderTargets] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [tab, setTab] = useState<Tab>("all");
   const [editing, setEditing] = useState<OutreachTarget | null>(null);
@@ -123,11 +127,17 @@ export default function OutreachPage() {
       setCampaigns(cs);
       const id = selected && cs.some((c) => c.id === selected) ? selected : (cs[0]?.id ?? null);
       if (id !== selected) setSelected(id);
-      setTargets(id ? await api.listTargets(id, { signal }) : []);
+      const page = id ? await api.listTargetPage(id, statusForTab(tab), 50, undefined, { signal }) : [];
+      setTargetsHaveMore(page.length === 50);
+      setTargets((previous) => {
+        if (!previous) return page;
+        const pageIDs = new Set(page.map((target) => target.id));
+        return [...page, ...previous.filter((target) => !pageIDs.has(target.id))];
+      });
       setError(null);
     },
     {
-      intervalMs: 8000,
+      intervalMs: 30000,
       onError: (e) => {
         setError(e instanceof Error ? e.message : "Could not load outreach.");
         setCampaigns((p) => p ?? []);
@@ -135,6 +145,28 @@ export default function OutreachPage() {
       },
     },
   );
+
+  useEffect(() => {
+    if (mode === "general") refreshGeneral();
+  }, [mode, selected, tab, refreshGeneral]);
+
+  const loadOlderTargets = async () => {
+    if (!campaign || !targets?.length || !targetsHaveMore || loadingOlderTargets) return;
+    const last = targets[targets.length - 1];
+    setLoadingOlderTargets(true);
+    try {
+      const page = await api.listTargetPage(campaign.id, statusForTab(tab), 50, { updatedAt: last.updated_at, id: last.id });
+      setTargets((previous) => {
+        const seen = new Set((previous ?? []).map((target) => target.id));
+        return [...(previous ?? []), ...page.filter((target) => !seen.has(target.id))];
+      });
+      setTargetsHaveMore(page.length === 50);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Could not load older outreach targets.");
+    } finally {
+      setLoadingOlderTargets(false);
+    }
+  };
 
   // Load VIT Campaign data
   const loadVITData = async () => {
@@ -573,7 +605,7 @@ export default function OutreachPage() {
                 key={c.id}
                 variant={c.id === selected ? "default" : "outline"}
                 className="h-10 rounded-full"
-                onClick={() => { setSelected(c.id); setTargets(null); refreshGeneral(); }}
+                onClick={() => { setSelected(c.id); setTargets(null); setTargetsHaveMore(true); }}
               >
                 {c.name}
                 {c.status !== "active" && <Badge variant="secondary" className="ml-2">{c.status}</Badge>}
@@ -622,7 +654,7 @@ export default function OutreachPage() {
                 </div>
               </div>
 
-              <Tabs value={tab} onValueChange={(v) => setTab(v as Tab)} className="mb-3">
+              <Tabs value={tab} onValueChange={(v) => { setTab(v as Tab); setTargets(null); setTargetsHaveMore(true); }} className="mb-3">
                 <TabsList className="h-auto flex-wrap gap-1 bg-transparent p-0">
                   {TABS.map(([v, label]) => (
                     <TabsTrigger key={v} value={v} className="h-9 rounded-full border px-3 data-[state=active]:border-primary data-[state=active]:bg-accent">
@@ -711,6 +743,7 @@ export default function OutreachPage() {
                   </Table>
                 </div>
               )}
+              {targetsHaveMore && rows.length > 0 && <div className="flex justify-center py-3"><Button variant="outline" disabled={loadingOlderTargets} onClick={loadOlderTargets}>{loadingOlderTargets && <Loader2 className="animate-spin" />}Load older targets</Button></div>}
             </>
           )}
 

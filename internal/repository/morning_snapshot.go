@@ -2,7 +2,6 @@ package repository
 
 import (
 	"context"
-	"fmt"
 	"time"
 
 	"github.com/google/uuid"
@@ -40,26 +39,39 @@ func (r *ReportRepository) MorningSnapshot(ctx context.Context, owner uuid.UUID,
                 AND priority IN ('CRITICAL_P0','HIGH_P1') ORDER BY priority,scheduled_for NULLS LAST,created_at,id`, false, true, []any{owner}},
 	}
 	snapshot := domain.MorningSnapshot{AsOf: local, Outcome: "blocked"}
-	complete := 0
+	anyAvailable, allCovered := false, true
 	for _, q := range queries {
 		section := domain.MorningSection{Name: q.name, State: "unavailable", Coverage: q.coverage, Items: []domain.MorningItem{}}
 		if q.query != "" {
 			rows, err := r.pool.Query(ctx, q.query, q.args...)
 			if err != nil {
-				return domain.MorningSnapshot{}, fmt.Errorf("read %s: %w", q.name, err)
+				section.UnavailableReason = "query_failed"
+				snapshot.Sections = append(snapshot.Sections, section)
+				allCovered = false
+				continue
 			}
+			sectionRead := true
 			for rows.Next() {
 				var item domain.MorningItem
 				if err := rows.Scan(&item.ID, &item.Text, &item.RecordedAt, &item.DueAt); err != nil {
-					rows.Close()
-					return domain.MorningSnapshot{}, fmt.Errorf("read %s item: %w", q.name, err)
+					sectionRead = false
+					break
 				}
 				section.Items = append(section.Items, item)
 			}
-			rows.Close()
-			if err := rows.Err(); err != nil {
-				return domain.MorningSnapshot{}, fmt.Errorf("read %s: %w", q.name, err)
+			if rows.Err() != nil {
+				sectionRead = false
 			}
+			rows.Close()
+			if !sectionRead {
+				section.Items = []domain.MorningItem{}
+				section.UnavailableReason = "read_failed"
+				snapshot.Sections = append(snapshot.Sections, section)
+				allCovered = false
+				continue
+			}
+			anyAvailable = true
+			section.ObservedAt = &local
 		}
 		if q.authoritative {
 			section.LastVerifiedAt = &local
@@ -67,19 +79,25 @@ func (r *ReportRepository) MorningSnapshot(ctx context.Context, owner uuid.UUID,
 			if len(section.Items) > 0 {
 				section.State = "verified"
 			}
-			complete++
-			snapshot.Outcome = "partial"
+			section.UnavailableReason = ""
 		} else if q.knownPartial {
-			section.LastVerifiedAt = &local
 			section.State = "partial"
-			snapshot.Outcome = "partial"
+			section.UnavailableReason = "coverage_incomplete"
+			allCovered = false
 		} else if len(section.Items) > 0 {
 			section.State = "partial"
-			snapshot.Outcome = "partial"
+			section.UnavailableReason = "coverage_incomplete"
+			allCovered = false
+		} else {
+			section.UnavailableReason = "coverage_unknown"
+			allCovered = false
 		}
 		snapshot.Sections = append(snapshot.Sections, section)
 	}
-	if complete == len(queries) {
+	if anyAvailable {
+		snapshot.Outcome = "partial"
+	}
+	if anyAvailable && allCovered {
 		snapshot.Outcome = "verified"
 	}
 	return snapshot, nil

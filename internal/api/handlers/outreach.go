@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -146,19 +147,14 @@ func (h *OutreachHandler) ListCampaigns(w http.ResponseWriter, r *http.Request) 
 		httputil.ErrorJSON(w, err)
 		return
 	}
-	cs, err := h.repo.ListCampaigns(r.Context(), userID)
+	cs, countMaps, err := h.repo.ListCampaignsWithCounts(r.Context(), userID)
 	if err != nil {
 		httputil.ErrorJSON(w, err)
 		return
 	}
 	out := make([]campaignView, 0, len(cs))
-	for _, c := range cs {
-		counts, err := h.repo.Counts(r.Context(), userID, c.ID)
-		if err != nil {
-			httputil.ErrorJSON(w, err)
-			return
-		}
-		out = append(out, campaignView{c, counts})
+	for i, c := range cs {
+		out = append(out, campaignView{c, countMaps[i]})
 	}
 	httputil.JSON(w, http.StatusOK, out)
 }
@@ -221,6 +217,45 @@ func (h *OutreachHandler) ListTargets(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		st = &s
+	}
+	if r.URL.Query().Get("limit") != "" || r.URL.Query().Get("before") != "" || r.URL.Query().Get("before_id") != "" {
+		limit := 50
+		if raw := r.URL.Query().Get("limit"); raw != "" {
+			parsed, parseErr := strconv.Atoi(raw)
+			if parseErr != nil || parsed < 1 {
+				http.Error(w, "invalid target page limit", http.StatusBadRequest)
+				return
+			}
+			limit = min(parsed, 100)
+		}
+		var before *time.Time
+		var beforeID *uuid.UUID
+		if raw := r.URL.Query().Get("before"); raw != "" {
+			at, parseErr := time.Parse(time.RFC3339Nano, raw)
+			if parseErr != nil {
+				http.Error(w, "invalid before timestamp", http.StatusBadRequest)
+				return
+			}
+			cursorID, parseErr := uuid.Parse(r.URL.Query().Get("before_id"))
+			if parseErr != nil {
+				http.Error(w, "invalid before target id", http.StatusBadRequest)
+				return
+			}
+			before, beforeID = &at, &cursorID
+		} else if r.URL.Query().Get("before_id") != "" {
+			http.Error(w, "before_id requires before timestamp", http.StatusBadRequest)
+			return
+		}
+		ts, err := h.repo.ListTargetsBefore(r.Context(), userID, id, st, limit, before, beforeID)
+		if err != nil {
+			httputil.ErrorJSON(w, err)
+			return
+		}
+		if ts == nil {
+			ts = []*domain.OutreachTarget{}
+		}
+		httputil.JSON(w, http.StatusOK, ts)
+		return
 	}
 	ts, err := h.repo.ListTargets(r.Context(), userID, id, st)
 	if err != nil {

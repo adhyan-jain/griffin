@@ -10,12 +10,14 @@ import (
 
 // FunctionCall is the model asking for one tool to run.
 type FunctionCall struct {
+	ID   string         `json:"id,omitempty"`
 	Name string         `json:"name"`
 	Args map[string]any `json:"args,omitempty"`
 }
 
 // FunctionResponse is what a tool returned, sent back as the next turn.
 type FunctionResponse struct {
+	ID       string         `json:"id,omitempty"`
 	Name     string         `json:"name"`
 	Response map[string]any `json:"response"`
 }
@@ -23,10 +25,11 @@ type FunctionResponse struct {
 // Part is one piece of a Content: text, a function call or a function response. ThoughtSignature is opaque; it is
 // sent back exactly as received, which newer models require between a function call and its response.
 type Part struct {
-	Text             string            `json:"text,omitempty"`
-	FunctionCall     *FunctionCall     `json:"functionCall,omitempty"`
-	FunctionResponse *FunctionResponse `json:"functionResponse,omitempty"`
-	ThoughtSignature string            `json:"thoughtSignature,omitempty"`
+	Text             string                     `json:"text,omitempty"`
+	FunctionCall     *FunctionCall              `json:"functionCall,omitempty"`
+	FunctionResponse *FunctionResponse          `json:"functionResponse,omitempty"`
+	ThoughtSignature string                     `json:"thoughtSignature,omitempty"`
+	ProviderData     map[string]json.RawMessage `json:"providerData,omitempty"`
 }
 
 // Content is one turn of a tool conversation. Role is "user" or "model"; function responses go in a "user" turn.
@@ -82,7 +85,7 @@ func (c *Client) chatTools(ctx context.Context, system string, contents []Conten
 	}
 	body := map[string]any{
 		"systemInstruction": Content{Parts: []Part{{Text: system}}},
-		"contents":          contents,
+		"contents":          contentsForGemini(contents),
 	}
 	if len(decls) > 0 {
 		body["tools"] = []any{map[string]any{"functionDeclarations": decls}}
@@ -140,4 +143,15 @@ func (c *Client) chatTools(ctx context.Context, system string, contents []Conten
 		return ToolReply{}, errors.New("gemini: the answer was empty")
 	}
 	return reply, nil
+}
+
+func contentsForGemini(contents []Content) []Content {
+	out := append([]Content(nil), contents...)
+	for i := range out {
+		out[i].Parts = append([]Part(nil), out[i].Parts...)
+		for j := range out[i].Parts {
+			out[i].Parts[j].ProviderData = nil
+		}
+	}
+	return out
 }

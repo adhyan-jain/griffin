@@ -744,7 +744,13 @@ Recurring tasks: successful completion, terminal failure, and expired-lease reco
 
 Steps that wait too long for a host now record `blocked/device_offline`, their event, terminal job notice, and recurring successor together in PostgreSQL. The path shipped in Lambda 89 after the full Go suite passed.
 
-The morning shadow flag is enabled on the live Lambda and only adds a separate no-sender canonical snapshot. The first production observation remains unverified; a seven-day sample and source coverage are still open acceptance gates.
+The morning shadow flag is enabled on the live Lambda and only adds a separate no-sender canonical snapshot. The first production observation remains unverified; a seven-day sample and source coverage are still open acceptance gates. Locally, each of the six source sections now preserves query failure and coverage state independently, records when it was observed, and distinguishes that from authoritative verification. The owner page distinguishes unknown coverage from confirmed empty. This code has not been deployed or observed in production.
+
+LinkedIn feed scrolling no longer requires the host's Gemini key. Classification and extraction are still model-backed; without that key, the host reports unverified counts and imports no candidates. A signed-in session, browser permission, online host, and live scan receipt remain unverified.
+
+Task details label a completed bounded LinkedIn scan as `partial`, preserving the distinction between successful scrolling and exhaustive feed coverage.
+
+The regular delivered brief now returns an error when its inbound-event source or stored links fail to read, leaving the durable notification operation retryable instead of sending an apparently empty result. This correction is not deployed yet.
 
 Successful background-agent job reports and grounded interactive JJ replies commit atomically with completion. Cross-owner conversation destinations and failed reply writes abort completion. Terminal failure notices and proposal replay are deployed with those effects.
 
@@ -752,9 +758,9 @@ Terminal background-job failure notices now commit with the failure transition; 
 
 Quota-waiting tasks now show “Waiting for provider quota to reset” in the web task stage instead of implying an active retry. The focused frontend tests and TypeScript check pass.
 
-### Inference gateway foundation (local, not enabled)
+### Inference gateway and Bedrock chat (wired, disabled pending runtime IAM canary)
 
-Migration 33 and the provider-neutral gateway implement exact integer reservations, concurrent $15 UTC-month cap enforcement, invocation deduplication, actual settlement and unknown-usage holds under owner RLS. Isolated tests cover a real tenant role and dispatch prevention. The encrypted production snapshot was rehearsed locally, then migration 33 and the disabled gateway/Bedrock adapter shipped to production in Lambda 86. Pending: runtime IAM/model canaries, paid caller migration, alerts and streaming tools. Existing paid paths are not yet governed by this ledger.
+Migration 33 and the provider-neutral gateway implement exact integer reservations, concurrent $15 UTC-month cap enforcement, invocation deduplication, actual settlement and unknown-usage holds under owner RLS. The tool-using JJ chat is wired to Bedrock Converse behind `BEDROCK_CHAT_ENABLED`; every tool round and summary reserves against the owner budget and commits that reservation in an independent RLS transaction before dispatch. Migration 37 additionally stores successful provider results atomically with settlement, so a retry of the same invocation replays the result instead of making another paid call. The adapter preserves Bedrock tool-use IDs and signed reasoning blocks through tool turns. Claude Sonnet 5.5 input is counted through the exact model's Bedrock Mantle `CountTokens` endpoint; denial fails before paid dispatch. Provider failures and budget exhaustion do not fall back to Gemini in Bedrock mode. The feature remains off until migrations are applied, the Lambda runtime role is granted the scoped policy, the account owner accepts the third-party model terms, and a budgeted synthetic tool round trip passes. A live check on 2026-12-10 found the Lambda flag unset and the model agreement unavailable. Existing non-chat Gemini callers have not yet migrated; streaming and runtime probes remain open.
 
 Shared chat-store writes now verify destination conversation ownership and reject cross-conversation reuse of a turn ID. Identical retries remain idempotent. This change shipped with Lambda 86.
 
@@ -762,7 +768,7 @@ Grounded interactive JJ reply publication now has a transactional PostgreSQL pat
 
 Cadence continuation now commits on terminal failure as well as success. Manual resume of an earlier failed occurrence reuses its existing successor, preventing both duplicate routines and an aborted recovered completion. Lease expiry uses the same transaction for terminal failure and successor creation. These paths shipped in Lambda 87.
 
-Bedrock adapter: text-only CountTokens/Converse implementation and synthetic HTTP tests shipped in Lambda 86, but it remains unconfigured and disabled. Runtime IAM, supported count target/profile binding, price snapshots, typed tools, streaming, real canaries and caller migration remain open. CI guards direct SDK/HTTP bypasses with an explicit legacy Gemini exception.
+The initial text-only adapter shipped in Lambda 86. Current source extends the path to typed agent tools and uses Bedrock Mantle for the model-specific count because Sonnet 5.5 is available through cross-region profiles and does not have a region-specific runtime CountTokens target. The approved price snapshot is global standard ($2/M input, $10/M output; price version `global-standard-2026-12`). A least-privilege Lambda policy template is ready, but AWS credentials are not available in this workspace, so it has not been attached and no live canary has run. CI continues to guard direct SDK/HTTP bypasses with the explicit legacy Gemini exception.
 
 The morning-shadow rollout now has an owner-visible status surface: an authenticated read-only endpoint returns up to seven recent owner-scoped occurrences, and `/brief` displays their dates/outcomes plus the latest run's coverage and sections. The initial view shipped in `a6bb70e` to Lambda 90; seven-run history shipped in `d7e75e0` to Lambda 91, and Vercel reported success. The scheduler flag remains enabled in production, but the first stored observation is unverified due to database connectivity.
 
@@ -775,3 +781,13 @@ Worker completion and failure routes now propagate the dispatch claim generation
 Named Spotify playback voice requests now tolerate polite phrasing while remaining deterministic and model-free. The Android source change is committed for the next APK release; no APK was installed or updated. The targeted Gradle test was blocked before compilation by the local Android toolchain mismatch.
 
 The server now persists explicit Spotify song requests as owner-scoped phone-control tasks, allowing the device to execute them through the same durable claim/receipt path as other phone work. Completion requires the matching claim-generation/query receipt and records a verified outcome. Backend and APK release remain coupled and are pending the deferred APK window.
+
+### Connector sync health (source only)
+
+Migration 36 adds owner-scoped latest-attempt state and a durable source cursor per connector. `GET /api/v1/inbox/sync-state` returns the Gmail cursor; a sync request may submit a next cursor, which commits only with canonical message and assessment writes. Failed batches retain a sanitized failure record despite request rollback. System status reports no observation as unknown, active or failed attempts as degraded/down, and success older than 24 hours as degraded. This measures Griffin's ingestion path only; it does not verify OAuth validity, mailbox coverage, Calendar sync, or history-expiry/backfill behavior in the external fetcher. Migration rehearsal and a real Gmail canary remain pending.
+
+System status now reports the initialized agent tool-registry count as partial evidence (degraded) instead of leaving the whole tool component unknown. Per-tool runtime availability and grants are not yet probed; coding-executor health remains unknown until it has its own runtime evidence.
+
+Immediate LinkedIn feed scrolling is exposed as a dedicated `scan_linkedin_feed` agent action for voice/chat requests; `schedule_linkedin_scan` is reserved for recurring scans. The task queues a bounded, read-only feed scan and depends on the authorized host being online, LinkedIn being signed in, and the browser permission allowing reads. Classification/extraction are optional for the scroll: without the classifier the task reports unverified counts and returns no candidates. Candidate results stay on the task and do not update shared lists. Local host/agent builds pass, but no live scan receipt has been observed.
+
+Immediate voice requests to scroll LinkedIn are handed to JJ chat for its deterministic `scan_linkedin_feed` route before the fast conversational voice model can answer them as small talk. The voice endpoint still does not execute actions itself; the scan requires an online, signed-in host with LinkedIn read permission.

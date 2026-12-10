@@ -54,6 +54,7 @@ function storedConversationId(): string | null {
   }
 }
 
+
 const errText = (e: unknown) => (e instanceof Error && e.message ? e.message : "JJ could not take that message.");
 const providerLine = (p: Provider) => [p.name, p.version && `v${p.version}`, p.model].filter(Boolean).join(" · ");
 
@@ -141,7 +142,11 @@ export default function ChatPage() {
   }, [turns]);
 
   const dispatch = useCallback((id: number, ev: ReplyEvent) => {
-    setTurns((ts) => ts.map((t) => (t.id === id ? { ...t, reply: reduceReply(t.reply, ev) } : t)));
+    setTurns((ts) => ts.map((t) => (t.id === id ? {
+      ...t,
+      ...(ev.type === "retry" && ev.idempotencyKey ? { idempotencyKey: ev.idempotencyKey } : {}),
+      reply: reduceReply(t.reply, ev),
+    } : t)));
   }, []);
 
   const [voiceOpen, setVoiceOpen] = useState(false);
@@ -165,11 +170,11 @@ export default function ChatPage() {
     reader.readAsDataURL(file);
   };
 
-  const deliver = async (id: number, message: string, history: ReturnType<typeof buildHistory>, images?: ImageData[]) => {
+  const deliver = async (id: number, message: string, history: ReturnType<typeof buildHistory>, conversation: string, idempotencyKey: string, images?: ImageData[]) => {
     try {
       if (!endpointMissing.current) {
         try {
-          const result = await api.sendJJMessage({ message, conversation_id: conversationId(), history, images });
+          const result = await api.sendJJMessage({ message, conversation_id: conversation, history, images, idempotency_key: idempotencyKey });
           if (result.conversation_id) adoptConversationId(result.conversation_id);
           dispatch(id, { type: "accepted", result });
           return;
@@ -191,18 +196,22 @@ export default function ChatPage() {
     const promptText = message || (currentImage ? "Analyze this attached image." : "");
     const id = nextId.current++;
     const history = buildHistory(turnsRef.current);
+    const currentConversation = conversationId();
+    const idempotencyKey = crypto.randomUUID();
     setText("");
     setAttachedImage(null);
     const images: ImageData[] | undefined = currentImage ? [{ mime_type: currentImage.mime_type, data: currentImage.data }] : undefined;
-    setTurns((ts) => [...ts, { id, text: promptText, images, reply: { phase: "sending" } }]);
-    void deliver(id, promptText, history, images);
+    setTurns((ts) => [...ts, { id, text: promptText, idempotencyKey, images, reply: { phase: "sending" } }]);
+    void deliver(id, promptText, history, currentConversation, idempotencyKey, images);
   };
 
   const retry = (turn: Turn) => {
     if (!online || turn.reply.phase !== "failed") return;
     const history = buildHistory(turnsRef.current.filter((t) => t.id < turn.id));
-    dispatch(turn.id, { type: "retry" });
-    void deliver(turn.id, turn.text, history, turn.images);
+    const currentConversation = conversationId();
+    const idempotencyKey = turn.idempotencyKey ?? crypto.randomUUID();
+    dispatch(turn.id, { type: "retry", idempotencyKey });
+    void deliver(turn.id, turn.text, history, currentConversation, idempotencyKey, turn.images);
   };
 
   const wake = async () => {

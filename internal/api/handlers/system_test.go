@@ -255,8 +255,8 @@ func TestSystemStatus_EnvelopeAndNoFalseOK(t *testing.T) {
 			t.Errorf("%s: empty evidence", name)
 		}
 	}
-	if !strings.Contains(env.Data.Components["scheduler"].Evidence, "system_heartbeats") {
-		t.Error("scheduler evidence should mention the missing migration")
+	if !strings.Contains(env.Data.Components["scheduler"].Evidence, schedulerNoEvidenceLabel) {
+		t.Error("scheduler evidence should say no scheduled-operation activity was observed")
 	}
 	if env.Data.Components["scheduler"].ObservedAt != nil {
 		t.Error("scheduler observed_at must be null")

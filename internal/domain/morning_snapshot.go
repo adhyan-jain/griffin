@@ -10,9 +10,11 @@ type MorningSnapshot struct {
 }
 
 type MorningSection struct {
-	Name     string `json:"name"`
-	State    string `json:"state"`
-	Coverage string `json:"coverage"`
+	Name              string     `json:"name"`
+	State             string     `json:"state"`
+	Coverage          string     `json:"coverage"`
+	UnavailableReason string     `json:"unavailable_reason,omitempty"`
+	ObservedAt        *time.Time `json:"observed_at,omitempty"`
 	// LastVerifiedAt tracks source coverage. Individual records retain their own timestamps.
 	LastVerifiedAt *time.Time    `json:"last_verified_at"`
 	Items          []MorningItem `json:"items"`

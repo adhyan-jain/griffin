@@ -169,6 +169,9 @@ var routeExcluded = map[string]string{
 	"POST /api/v1/runner/wake":                      "cloud runner control: the engine wakes it when work needs it",
 	"GET /api/v1/system/status":                     "health probes for the Settings page",
 	"GET /api/v1/system/capabilities":               "feature flags for the web UI",
+	"GET /api/v1/approvals/count":                   "badge count for the web UI; list_approvals answers the same question",
+	"GET /api/v1/brief/shadow":                      "morning-brief shadow run history for the /brief page",
+	"GET /api/v1/inbox/sync-state":                  "Gmail sync cursor for the external fetcher",
 }
 
 var userRouteRe = regexp.MustCompile(`mux\.Handle\("([A-Z]+ [^"]+)",\s*userAuth\(`)

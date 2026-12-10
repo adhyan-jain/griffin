@@ -94,7 +94,7 @@ func TestScanAddsOnlyNewRealInternshipsToTheList(t *testing.T) {
 	if strings.Count(tbl, "Agoda") != 1 {
 		t.Fatalf("Agoda was already listed and must not be duplicated:\n%s", tbl)
 	}
-	if !strings.Contains(out, "1 new internships were added") {
+	if !strings.Contains(out, "1 candidate internships appear in this task result") {
 		t.Fatalf("the report must say what was added:\n%s", out)
 	}
 }

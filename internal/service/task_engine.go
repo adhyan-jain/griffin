@@ -33,9 +33,9 @@ type TaskEngine struct {
 	// onApplicationApproved is told when the owner approves an application draft, so it can be recorded.
 	onApplicationApproved func(ctx context.Context, a *domain.Approval)
 	// onSubmitFinished is told when a submit task completes, so the Applied tracker shows what really happened.
-	onSubmitFinished func(ctx context.Context, task *domain.Task, output json.RawMessage)
+	onSubmitFinished func(ctx context.Context, task *domain.Task, output json.RawMessage) error
 	// onDMFinished is told when a LinkedIn message task completes, so the Alumni list shows what really happened.
-	onDMFinished func(ctx context.Context, task *domain.Task, output json.RawMessage)
+	onDMFinished func(ctx context.Context, task *domain.Task, output json.RawMessage) error
 	// onPackageDecided is told when the owner approves or rejects an application package.
 	onPackageDecided func(ctx context.Context, a *domain.Approval, approved bool)
 	// onOutreachDecided is told when the owner approves or rejects an alumni outreach draft. Approving only records
@@ -44,7 +44,9 @@ type TaskEngine struct {
 	// onActionDecided is told about every decided approval; the agent runs an approved external action from it.
 	onActionDecided func(ctx context.Context, a *domain.Approval, approved bool)
 	// onPostingMissing is told when an application draft says its posting does not exist, so the listing is closed.
-	onPostingMissing func(ctx context.Context, userID uuid.UUID, company, role string)
+	onPostingMissing func(ctx context.Context, userID uuid.UUID, company, role string) error
+	// onPostingMissingEffect receives the stable completion identity for replay-safe tracker updates.
+	onPostingMissingEffect func(ctx context.Context, userID uuid.UUID, company, role string, effectID uuid.UUID) error
 	// prepareJJTurn transforms a completed JJ turn output (grounding check, actions, turn append).
 	prepareJJTurn func(ctx context.Context, task *domain.Task, output json.RawMessage) (json.RawMessage, *domain.CompletionPublication, func(context.Context) error, error)
 	// onAgentJobComplete posts the finished job report to the origin chat.
@@ -86,17 +88,24 @@ func (e *TaskEngine) OnActionDecided(f func(ctx context.Context, a *domain.Appro
 }
 
 // OnPostingMissing sets what happens when an application finds no posting.
-func (e *TaskEngine) OnPostingMissing(f func(ctx context.Context, userID uuid.UUID, company, role string)) {
+func (e *TaskEngine) OnPostingMissing(f func(ctx context.Context, userID uuid.UUID, company, role string) error) {
 	e.onPostingMissing = f
 }
 
+// OnPostingMissingEffect sets the idempotent completion-effect handler. It is
+// preferred for durable completion replay; OnPostingMissing remains available
+// for integrations that do not use the outbox.
+func (e *TaskEngine) OnPostingMissingEffect(f func(ctx context.Context, userID uuid.UUID, company, role string, effectID uuid.UUID) error) {
+	e.onPostingMissingEffect = f
+}
+
 // OnDMFinished sets what happens when a task that messages an alumnus completes.
-func (e *TaskEngine) OnDMFinished(f func(ctx context.Context, task *domain.Task, output json.RawMessage)) {
+func (e *TaskEngine) OnDMFinished(f func(ctx context.Context, task *domain.Task, output json.RawMessage) error) {
 	e.onDMFinished = f
 }
 
 // OnSubmitFinished sets what happens when a task that submits an application completes.
-func (e *TaskEngine) OnSubmitFinished(f func(ctx context.Context, task *domain.Task, output json.RawMessage)) {
+func (e *TaskEngine) OnSubmitFinished(f func(ctx context.Context, task *domain.Task, output json.RawMessage) error) {
 	e.onSubmitFinished = f
 }
 
@@ -342,14 +351,6 @@ func (e *TaskEngine) CompleteTask(ctx context.Context, taskID uuid.UUID, workerI
 	} else if err := e.taskRepo.CompleteTask(ctx, taskID, workerID, output); err != nil {
 		return fmt.Errorf("task_engine: complete task: %w", err)
 	}
-	if e.onPostingMissing != nil && task != nil && domain.IsApplyTask(task.InputPayload) && domain.PostingNotFound(domain.OutputText(output)) {
-		var payload struct {
-			ApplyFor struct{ Company, Role string } `json:"apply_for"`
-		}
-		if json.Unmarshal(task.InputPayload, &payload) == nil {
-			e.onPostingMissing(ctx, task.UserID, payload.ApplyFor.Company, payload.ApplyFor.Role)
-		}
-	}
 	if publish != nil {
 		if err := publish(ctx); err != nil {
 			e.logger.Error("Could not publish committed JJ turn", "task_id", taskID, "error", err)
@@ -455,21 +456,6 @@ func (e *TaskEngine) CompleteTask(ctx context.Context, taskID uuid.UUID, workerI
 		}
 	}
 
-	if e.onDMFinished != nil {
-		if t, gerr := e.taskRepo.GetTaskByID(ctx, taskID); gerr == nil && t != nil {
-			if _, _, ok := domain.AlumniDMOf(t.Title); ok {
-				e.onDMFinished(ctx, t, output)
-			}
-		}
-	}
-	if e.onSubmitFinished != nil {
-		if t, gerr := e.taskRepo.GetTaskByID(ctx, taskID); gerr == nil && t != nil {
-			if company, _ := domain.SubmitOf(t.InputPayload); company != "" {
-				e.onSubmitFinished(ctx, t, output)
-			}
-		}
-	}
-
 	// Unblock dependent tasks
 	blockedChildIDs, err := e.taskRepo.GetDependentTasks(ctx, taskID)
 	if err == nil {
@@ -493,6 +479,59 @@ func (e *TaskEngine) CompleteTask(ctx context.Context, taskID uuid.UUID, workerI
 	}
 
 	e.notifyFinished(ctx, taskID)
+	return nil
+}
+
+// ApplyCompletionEffect replays integrations written atomically with task completion.
+// Effect identity is stable per task, so integrations should treat replay as idempotent.
+func (e *TaskEngine) ApplyCompletionEffect(ctx context.Context, effect repository.CompletionEffect) error {
+	if effect.Type != "task_completed" {
+		return fmt.Errorf("unsupported completion effect type %q", effect.Type)
+	}
+	var payload struct {
+		Title  string          `json:"title"`
+		Input  json.RawMessage `json:"input"`
+		Output json.RawMessage `json:"output"`
+	}
+	if err := json.Unmarshal(effect.Payload, &payload); err != nil {
+		return err
+	}
+	if payload.Title == "" || len(payload.Input) == 0 {
+		return fmt.Errorf("completion effect is missing its committed task snapshot")
+	}
+	t := &domain.Task{ID: effect.TaskID, UserID: effect.UserID, Title: payload.Title, InputPayload: payload.Input}
+	if e.onDMFinished != nil {
+		if _, _, ok := domain.AlumniDMOf(t.Title); ok {
+			if err := e.onDMFinished(ctx, t, payload.Output); err != nil {
+				return err
+			}
+		}
+	}
+	if e.onSubmitFinished != nil {
+		if company, _ := domain.SubmitOf(t.InputPayload); company != "" {
+			if err := e.onSubmitFinished(ctx, t, payload.Output); err != nil {
+				return err
+			}
+		}
+	}
+	if (e.onPostingMissingEffect != nil || e.onPostingMissing != nil) && domain.IsApplyTask(payload.Input) && domain.PostingNotFound(domain.OutputText(payload.Output)) {
+		var in struct {
+			ApplyFor struct {
+				Company string `json:"company"`
+				Role    string `json:"role"`
+			} `json:"apply_for"`
+		}
+		if err := json.Unmarshal(payload.Input, &in); err != nil {
+			return err
+		}
+		if e.onPostingMissingEffect != nil {
+			if err := e.onPostingMissingEffect(ctx, effect.UserID, in.ApplyFor.Company, in.ApplyFor.Role, effect.TaskID); err != nil {
+				return err
+			}
+		} else if err := e.onPostingMissing(ctx, effect.UserID, in.ApplyFor.Company, in.ApplyFor.Role); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 

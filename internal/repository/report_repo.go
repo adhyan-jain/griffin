@@ -133,37 +133,47 @@ func (r *ReportRepository) BriefSourcePhase(ctx context.Context, userID uuid.UUI
 		  AND created_at >= $2
 		ORDER BY created_at DESC
 		LIMIT 20`, userID, now.Add(-7*24*time.Hour))
-	if err == nil {
-		defer inboundRows.Close()
-		loc, _ := time.LoadLocation("Asia/Kolkata")
-		if loc == nil {
-			loc = time.FixedZone("IST", 5*3600+30*60)
+	if err != nil {
+		return src, fmt.Errorf("brief inbound events: %w", err)
+	}
+	loc, _ := time.LoadLocation("Asia/Kolkata")
+	if loc == nil {
+		loc = time.FixedZone("IST", 5*3600+30*60)
+	}
+	for inboundRows.Next() {
+		var title, text string
+		var triageClass *string
+		var deadlineAt *time.Time
+		var linksBytes []byte
+		if err := inboundRows.Scan(&title, &text, &triageClass, &deadlineAt, &linksBytes); err != nil {
+			inboundRows.Close()
+			return src, fmt.Errorf("scan brief inbound event: %w", err)
 		}
-		for inboundRows.Next() {
-			var title, text string
-			var triageClass *string
-			var deadlineAt *time.Time
-			var linksBytes []byte
-			if err := inboundRows.Scan(&title, &text, &triageClass, &deadlineAt, &linksBytes); err == nil {
-				snippet := domain.ClipRunes(strings.Join(strings.Fields(text), " "), 140)
-				src.RepliesNeedingYou = append(src.RepliesNeedingYou, fmt.Sprintf("%s: %s", title, snippet))
-				var links []string
-				if len(linksBytes) > 0 {
-					_ = json.Unmarshal(linksBytes, &links)
-				}
-				if deadlineAt != nil {
-					dStr := deadlineAt.In(loc).Format("02 Jan 2006 15:04 IST")
-					if len(links) > 0 {
-						src.Deadlines = append(src.Deadlines, fmt.Sprintf("%s (due %s) - %s", title, dStr, strings.Join(links, ", ")))
-					} else {
-						src.Deadlines = append(src.Deadlines, fmt.Sprintf("%s (due %s)", title, dStr))
-					}
-				} else if len(links) > 0 {
-					src.Deadlines = append(src.Deadlines, fmt.Sprintf("%s: %s", title, strings.Join(links, ", ")))
-				}
+		snippet := domain.ClipRunes(strings.Join(strings.Fields(text), " "), 140)
+		src.RepliesNeedingYou = append(src.RepliesNeedingYou, fmt.Sprintf("%s: %s", title, snippet))
+		var links []string
+		if len(linksBytes) > 0 {
+			if err := json.Unmarshal(linksBytes, &links); err != nil {
+				inboundRows.Close()
+				return src, fmt.Errorf("decode brief inbound links: %w", err)
 			}
 		}
+		if deadlineAt != nil {
+			dStr := deadlineAt.In(loc).Format("02 Jan 2006 15:04 IST")
+			if len(links) > 0 {
+				src.Deadlines = append(src.Deadlines, fmt.Sprintf("%s (due %s) - %s", title, dStr, strings.Join(links, ", ")))
+			} else {
+				src.Deadlines = append(src.Deadlines, fmt.Sprintf("%s (due %s)", title, dStr))
+			}
+		} else if len(links) > 0 {
+			src.Deadlines = append(src.Deadlines, fmt.Sprintf("%s: %s", title, strings.Join(links, ", ")))
+		}
 	}
+	if err := inboundRows.Err(); err != nil {
+		inboundRows.Close()
+		return src, fmt.Errorf("read brief inbound events: %w", err)
+	}
+	inboundRows.Close()
 
 	lines := func(query string, args []any, scan func(pgx.Rows) (string, error)) ([]string, error) {
 		rows, err := r.pool.Query(ctx, query, args...)

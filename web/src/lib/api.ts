@@ -122,6 +122,8 @@ export interface MorningShadowSection {
   name: string;
   state: string;
   coverage: string;
+  unavailable_reason?: string;
+  observed_at?: string | null;
   last_verified_at?: string | null;
   items: MorningShadowItem[];
 }
@@ -244,6 +246,8 @@ export interface TaskEvent {
 export interface TaskEventStreamResponse {
   events: TaskEvent[];
   next: number;
+  before?: number;
+  has_more?: boolean;
 }
 
 export type ApprovalStatus = "PENDING" | "APPROVED" | "REJECTED" | "EXPIRED";
@@ -395,7 +399,7 @@ export interface OrchestrationPlan {
 }
 
 export type ComponentState = "ok" | "degraded" | "down" | "unknown";
-export const SYSTEM_COMPONENTS = ["api", "database", "worker", "provider", "scheduler", "storage", "runner"] as const;
+export const SYSTEM_COMPONENTS = ["api", "database", "worker", "provider", "scheduler", "storage", "runner", "devices", "tools", "coding", "connectors"] as const;
 export type SystemComponentName = (typeof SYSTEM_COMPONENTS)[number];
 
 export interface ComponentStatus {
@@ -524,6 +528,7 @@ export interface JJConversationSummary {
 export interface JJStoredTurn {
   role: "user" | "assistant";
   text: string;
+  idempotency_key?: string;
   actions: JJAction[];
   created_at: string;
 }
@@ -1326,12 +1331,18 @@ export const api = {
   wakeRunner: () => fetchWithAuth<{ message?: string; status?: string }>("/api/v1/runner/wake", { method: "POST" }),
 
   // Tasks
-  listTasks(params?: { status?: TaskStatus; limit?: number; parent_id?: string; archived?: boolean }, opts?: ReqOpts) {
+  listTasks(params?: { status?: TaskStatus; limit?: number; offset?: number; before?: { createdAt: string; id: string }; parent_id?: string; archived?: boolean; summary?: boolean }, opts?: ReqOpts) {
     const q = new URLSearchParams();
     if (params?.archived) q.set("archived", "true");
     if (params?.status) q.set("status", params.status);
     if (params?.parent_id) q.set("parent_id", params.parent_id);
     if (params?.limit) q.set("limit", String(params.limit));
+    if (params?.offset) q.set("offset", String(params.offset));
+    if (params?.before) {
+      q.set("before", params.before.createdAt);
+      q.set("before_id", params.before.id);
+    }
+    if (params?.summary) q.set("summary", "true");
     const qs = q.toString();
     return fetchList<Task>(`/api/v1/tasks${qs ? `?${qs}` : ""}`, opts);
   },
@@ -1367,6 +1378,10 @@ export const api = {
   /** Permanently deletes every archived task. Returns how many were deleted. */
   deleteArchivedTasks: () => fetchWithAuth<{ deleted: number }>("/api/v1/tasks/archived/delete", { method: "POST" }),
   getTaskEvents: (id: string, opts?: ReqOpts) => fetchList<TaskEvent>(`/api/v1/tasks/${id}/events`, opts),
+  getRecentTaskEvents: (id: string, limit = 200, opts?: ReqOpts) =>
+    fetchWithAuth<TaskEventStreamResponse>(`/api/v1/tasks/${id}/events?latest=${limit}`, opts),
+  getEarlierTaskEvents: (id: string, beforeSeq: number, limit = 200, opts?: ReqOpts) =>
+    fetchWithAuth<TaskEventStreamResponse>(`/api/v1/tasks/${id}/events?before_seq=${beforeSeq}&latest=${limit}`, opts),
   streamTaskEvents: (id: string, after: number, wait = 20, opts?: ReqOpts) =>
     fetchWithAuth<TaskEventStreamResponse>(`/api/v1/tasks/${id}/events?after=${after}&wait=${wait}`, opts),
   getWorkforceBoard: (opts?: ReqOpts) => fetchWithAuth<WorkforceBoard>("/api/v1/workforce/board", opts),
@@ -1393,8 +1408,8 @@ export const api = {
       body: JSON.stringify({ request_text: requestText, priority }),
     }),
   /**
-   * Sends a chat message to JJ. Every call carries an idempotency key (fresh unless given) so a
-   * double tap cannot create two replies. Throws JJEndpointUnavailable on 404 (old backend).
+   * Sends a chat message to JJ. Callers should retain and reuse the key when retrying the same
+   * turn; a fresh key is generated only when none was supplied. Throws JJEndpointUnavailable on 404.
    */
   async sendJJMessage(req: JJMessageRequest): Promise<JJMessageResult> {
     try {
@@ -1465,6 +1480,18 @@ export const api = {
   // Approvals
   listApprovals: (status?: ApprovalStatus, opts?: ReqOpts) =>
     fetchList<Approval>(`/api/v1/approvals${status ? `?status=${status}` : ""}`, opts),
+  listApprovalPage: (status: ApprovalStatus | undefined, limit: number, before?: { createdAt: string; id: string }, opts?: ReqOpts) => {
+    const q = new URLSearchParams();
+    if (status) q.set("status", status);
+    q.set("limit", String(limit));
+    if (before) {
+      q.set("before", before.createdAt);
+      q.set("before_id", before.id);
+    }
+    return fetchList<Approval>(`/api/v1/approvals?${q}`, opts);
+  },
+  countApprovals: (status?: ApprovalStatus, opts?: ReqOpts) =>
+    fetchWithAuth<{ count: number }>(`/api/v1/approvals/count${status ? `?status=${status}` : ""}`, opts),
   respondApproval: (id: string, approve: boolean, reason?: string) =>
     fetchWithAuth<unknown>(`/api/v1/approvals/${id}/respond`, {
       method: "POST",
@@ -1496,6 +1523,12 @@ export const api = {
     fetchWithAuth<OutreachCampaign>(`/api/v1/outreach/campaigns/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
   listTargets: (campaignId: string, opts?: ReqOpts) =>
     fetchList<OutreachTarget>(`/api/v1/outreach/campaigns/${campaignId}/targets`, opts),
+  listTargetPage: (campaignId: string, status: OutreachStatus | undefined, limit: number, before?: { updatedAt: string; id: string }, opts?: ReqOpts) => {
+    const q = new URLSearchParams({ limit: String(limit) });
+    if (status) q.set("status", status);
+    if (before) { q.set("before", before.updatedAt); q.set("before_id", before.id); }
+    return fetchList<OutreachTarget>(`/api/v1/outreach/campaigns/${campaignId}/targets?${q}`, opts);
+  },
   /** Writes first drafts for up to ten people who are still only "found". */
   draftCampaign: (id: string) =>
     fetchWithAuth<{ drafted: number; failed: number; remaining: number }>(`/api/v1/outreach/campaigns/${id}/draft`, { method: "POST" }),
@@ -1554,7 +1587,17 @@ export const api = {
   // Research Engine
   createResearchRun: (body: ResearchRequest) =>
     fetchWithAuth<ResearchRun>("/api/v1/research", { method: "POST", body: JSON.stringify(body) }),
-  listResearchRuns: (opts?: ReqOpts) => fetchList<ResearchRun>("/api/v1/research", opts),
+  listResearchRuns(params?: { limit?: number; summary?: boolean; before?: { createdAt: string; id: string } }, opts?: ReqOpts) {
+    const q = new URLSearchParams();
+    if (params?.limit) q.set("limit", String(params.limit));
+    if (params?.summary) q.set("summary", "true");
+    if (params?.before) {
+      q.set("before", params.before.createdAt);
+      q.set("before_id", params.before.id);
+    }
+    const qs = q.toString();
+    return fetchList<ResearchRun>(`/api/v1/research${qs ? `?${qs}` : ""}`, opts);
+  },
   getResearchRun: (id: string, opts?: ReqOpts) => fetchWithAuth<ResearchRun>(`/api/v1/research/${id}`, opts),
   pauseResearchRun: (id: string) => fetchWithAuth<{ status: string }>(`/api/v1/research/${id}/pause`, { method: "POST" }),
   resumeResearchRun: (id: string) => fetchWithAuth<ResearchRun>(`/api/v1/research/${id}/resume`, { method: "POST" }),

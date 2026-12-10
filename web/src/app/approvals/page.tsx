@@ -149,6 +149,8 @@ function tailoringOf(a: Approval): TailoringInfo | null {
 export default function ApprovalsPage() {
   const [tab, setTab] = useState<"pending" | "all">("pending");
   const [items, setItems] = useState<Approval[] | null>(null);
+  const [hasMore, setHasMore] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notes, setNotes] = useState<Record<string, string>>({});
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -176,11 +178,16 @@ export default function ApprovalsPage() {
   const { refresh } = usePolling(
     async (signal) => {
       const [appList, suggList] = await Promise.allSettled([
-        api.listApprovals(tab === "pending" ? "PENDING" : undefined, { signal }),
+        api.listApprovalPage(tab === "pending" ? "PENDING" : undefined, 50, undefined, { signal }),
         api.listPermissionSuggestions({ signal }),
       ]);
       if (appList.status === "fulfilled") {
-        setItems(appList.value);
+        setHasMore(appList.value.length === 50);
+        setItems((previous) => {
+          if (!previous) return appList.value;
+          const freshIDs = new Set(appList.value.map((a) => a.id));
+          return [...appList.value, ...previous.filter((a) => !freshIDs.has(a.id))];
+        });
         setError(null);
       } else {
         throw appList.reason;
@@ -190,7 +197,7 @@ export default function ApprovalsPage() {
       }
     },
     {
-      intervalMs: 10000,
+      intervalMs: 30000,
       onError: (e) => {
         setError(e instanceof Error ? e.message : "Could not load approvals.");
         setItems((prev) => prev ?? []);
@@ -202,9 +209,31 @@ export default function ApprovalsPage() {
   // keeps running; it is not restarted.
   useEffect(() => {
     setItems(null);
+    setHasMore(true);
     setSelectedIds(new Set());
     refresh();
   }, [tab, refresh]);
+
+  const loadOlder = async () => {
+    if (!items?.length || !hasMore || loadingMore) return;
+    const last = items[items.length - 1];
+    setLoadingMore(true);
+    try {
+      const page = await api.listApprovalPage(tab === "pending" ? "PENDING" : undefined, 50, {
+        createdAt: last.created_at,
+        id: last.id,
+      });
+      setItems((previous) => {
+        const existing = new Set((previous ?? []).map((a) => a.id));
+        return [...(previous ?? []), ...page.filter((a) => !existing.has(a.id))];
+      });
+      setHasMore(page.length === 50);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Could not load older approvals.");
+    } finally {
+      setLoadingMore(false);
+    }
+  };
 
   useEffect(() => {
     setFocusId(new URLSearchParams(window.location.search).get("id"));
@@ -227,6 +256,7 @@ export default function ApprovalsPage() {
     setBusyId(a.id);
     try {
       await api.respondApproval(a.id, approve, notes[a.id]);
+      if (tab === "pending") setItems((current) => current?.filter((item) => item.id !== a.id) ?? current);
       toast.success(approve ? "Approved" : "Rejected");
       refresh();
     } catch (e) {
@@ -589,7 +619,7 @@ export default function ApprovalsPage() {
                       Allow All Actions
                     </h3>
                     <span className="rounded-full bg-primary/20 px-2 py-0.5 text-xs font-semibold text-primary">
-                      {items.length} pending
+                      {items.length} loaded
                     </span>
                   </div>
                   <p className="text-xs sm:text-sm text-muted-foreground">
@@ -1065,6 +1095,7 @@ export default function ApprovalsPage() {
             );
           })}
         </ul>
+        {hasMore && <div className="flex justify-center py-3"><Button variant="outline" disabled={loadingMore} onClick={loadOlder}>{loadingMore && <Loader2 className="animate-spin" />}Load older approvals</Button></div>}
       </div>
     )}
 

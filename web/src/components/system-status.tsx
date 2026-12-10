@@ -25,6 +25,10 @@ const NAME: Record<(typeof SYSTEM_COMPONENTS)[number], string> = {
   scheduler: "Scheduler",
   storage: "Storage",
   runner: "Runner",
+  devices: "Devices",
+  tools: "Tool registry",
+  coding: "Coding executor",
+  connectors: "Connectors",
 };
 
 const STATUS_POLL_MS = 30000;

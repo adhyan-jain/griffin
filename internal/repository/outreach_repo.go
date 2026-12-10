@@ -76,6 +76,40 @@ func (r *OutreachRepository) ListCampaigns(ctx context.Context, userID uuid.UUID
 	return out, rows.Err()
 }
 
+// ListCampaignsWithCounts loads campaign metadata and status totals in one round trip.
+func (r *OutreachRepository) ListCampaignsWithCounts(ctx context.Context, userID uuid.UUID) ([]*domain.OutreachCampaign, []map[string]int, error) {
+	rows, err := r.pool.Query(ctx, `WITH counts AS (
+		SELECT campaign_id, jsonb_object_agg(status, n) AS by_status FROM (
+			SELECT campaign_id,status,COUNT(*)::int AS n FROM outreach_targets WHERE user_id=$1 GROUP BY campaign_id,status
+		) grouped GROUP BY campaign_id
+	)
+	SELECT `+campaignCols+`, COALESCE(counts.by_status,'{}'::jsonb) FROM outreach_campaigns c
+	LEFT JOIN counts ON counts.campaign_id=c.id WHERE c.user_id=$1 ORDER BY c.created_at DESC`, userID)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer rows.Close()
+	var campaigns []*domain.OutreachCampaign
+	var totals []map[string]int
+	for rows.Next() {
+		var campaign domain.OutreachCampaign
+		var limits, rawCounts []byte
+		if err := rows.Scan(&campaign.ID, &campaign.UserID, &campaign.Name, &campaign.Goal, &campaign.Channel, &campaign.Status, &limits, &campaign.CreatedAt, &campaign.UpdatedAt, &rawCounts); err != nil {
+			return nil, nil, err
+		}
+		if err := json.Unmarshal(limits, &campaign.Limits); err != nil {
+			return nil, nil, fmt.Errorf("campaign limits: %w", err)
+		}
+		var countMap map[string]int
+		if err := json.Unmarshal(rawCounts, &countMap); err != nil {
+			return nil, nil, fmt.Errorf("campaign counts: %w", err)
+		}
+		campaigns = append(campaigns, &campaign)
+		totals = append(totals, countMap)
+	}
+	return campaigns, totals, rows.Err()
+}
+
 func (r *OutreachRepository) GetCampaign(ctx context.Context, userID, id uuid.UUID) (*domain.OutreachCampaign, error) {
 	c, err := scanCampaign(r.pool.QueryRow(ctx, `SELECT `+campaignCols+` FROM outreach_campaigns WHERE id = $1 AND user_id = $2`, id, userID))
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -143,6 +177,42 @@ func (r *OutreachRepository) ListTargets(ctx context.Context, userID, campaignID
 	}
 	rows, err := r.pool.Query(ctx, `SELECT `+targetCols+` FROM outreach_targets WHERE campaign_id = $1 AND user_id = $2 AND ($3::text IS NULL OR status = $3)
 		ORDER BY updated_at DESC LIMIT 2000`, campaignID, userID, st)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []*domain.OutreachTarget
+	for rows.Next() {
+		t, err := scanTarget(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, t)
+	}
+	return out, rows.Err()
+}
+
+// ListTargetsBefore returns a bounded page ordered by recent activity. The owner-scoped
+// cursor keeps deep campaign history from being transferred on every refresh.
+func (r *OutreachRepository) ListTargetsBefore(ctx context.Context, userID, campaignID uuid.UUID, status *domain.OutreachStatus, limit int, before *time.Time, beforeID *uuid.UUID) ([]*domain.OutreachTarget, error) {
+	if limit < 1 || limit > 100 {
+		return nil, fmt.Errorf("target page limit must be between 1 and 100")
+	}
+	if _, err := r.pool.Exec(ctx, `UPDATE outreach_targets t SET status='followup_due', updated_at=NOW()
+		FROM outreach_campaigns c WHERE t.campaign_id=c.id AND t.campaign_id=$1 AND t.user_id=$2 AND t.status='sent'
+		AND t.next_followup_at IS NOT NULL AND t.next_followup_at<=NOW()
+		AND t.followups_sent<COALESCE((c.limits->>'max_followups')::int,0)`, campaignID, userID); err != nil {
+		return nil, err
+	}
+	var st *string
+	if status != nil {
+		value := string(*status)
+		st = &value
+	}
+	rows, err := r.pool.Query(ctx, `SELECT `+targetCols+` FROM outreach_targets
+		WHERE campaign_id=$1 AND user_id=$2 AND ($3::text IS NULL OR status=$3)
+		AND ($4::timestamptz IS NULL OR (updated_at,id)<($4,$5))
+		ORDER BY updated_at DESC,id DESC LIMIT $6`, campaignID, userID, st, before, beforeID, limit)
 	if err != nil {
 		return nil, err
 	}

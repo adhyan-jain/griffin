@@ -11,8 +11,8 @@ import (
 	"github.com/griffin/core/internal/provider/gemini"
 )
 
-// newLinkedInService returns the LinkedIn hand. The Alumni people search always works (it needs only the signed-in
-// laptop browser); scans need a model key, since nothing could be verified without one.
+// newLinkedInService returns the LinkedIn hand. Feed scrolling needs only a signed-in browser or connected phone;
+// model-backed classification and extraction are optional and explicitly reported as unavailable without a key.
 //
 //	LINKEDIN_FROM_CHROME  the owner's Chrome profile whose LinkedIn login Griffin's browser borrows (default "Default";
 //	                      "off" uses only the login in Griffin's own browser profile)
@@ -28,15 +28,15 @@ func newLinkedInService(logger *slog.Logger) *hands.LinkedInService {
 	}
 	svc := &hands.LinkedInService{People: linkedin.PeopleSearch{Open: laptop}}
 	key := os.Getenv("GEMINI_API_KEY")
+	svc.Scan = linkedin.Scan{
+		Laptop: laptop,
+		Phone:  whatsapp.ExecADB{Serial: os.Getenv("ANDROID_SERIAL")},
+	}
 	if key == "" {
-		logger.Warn("LinkedIn scans are unavailable: set GEMINI_API_KEY so posts can be verified (the Alumni people search still works)")
+		logger.Warn("LinkedIn feed scrolling is available; post classification and internship extraction are unavailable without GEMINI_API_KEY")
 		return svc
 	}
-	svc.Scan = linkedin.Scan{
-		Laptop:     laptop,
-		Phone:      whatsapp.ExecADB{Serial: os.Getenv("ANDROID_SERIAL")},
-		Classifier: linkedin.Gemini{Client: &gemini.Client{APIKey: key, MaxOutputTokens: 10}},
-		Extractor:  linkedin.GeminiExtractor{Client: &gemini.Client{APIKey: key, MaxOutputTokens: 400}},
-	}
+	svc.Scan.Classifier = linkedin.Gemini{Client: &gemini.Client{APIKey: key, MaxOutputTokens: 10}}
+	svc.Scan.Extractor = linkedin.GeminiExtractor{Client: &gemini.Client{APIKey: key, MaxOutputTokens: 400}}
 	return svc
 }

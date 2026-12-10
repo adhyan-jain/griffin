@@ -31,13 +31,13 @@ export default function DashboardPage() {
 
   usePolling(
     async (signal) => {
-      const [t, a] = await Promise.all([api.listTasks({ limit: 100 }, { signal }), api.listApprovals("PENDING", { signal })]);
+      const [t, a] = await Promise.all([api.listTasks({ limit: 20, summary: true }, { signal }), api.countApprovals("PENDING", { signal })]);
       setTasks(t);
-      setPending(a.length);
+      setPending(a.count);
       setError(null);
     },
     {
-      intervalMs: 10000,
+      intervalMs: 30000,
       onError: (e) => {
         setError(e instanceof Error ? e.message : "Could not load tasks.");
         setTasks((prev) => prev ?? []);
@@ -54,9 +54,9 @@ export default function DashboardPage() {
 
   useFxActivity(tasks ? running : null);
 
-  const headline = running > 0 ? `${running} running now` : queued > 0 ? `${queued} waiting to start` : list.length ? "All quiet" : "Ready when you are";
+  const headline = running > 0 ? `${running} active recently` : queued > 0 ? `${queued} recently waiting` : list.length ? "Recent work is quiet" : "Ready when you are";
   const sub = list.length
-    ? `${done} finished${failed ? `, ${failed} failed` : ""}. Hand ${managerName} something new.`
+    ? `${done} of the latest ${list.length} tasks finished${failed ? `, ${failed} failed` : ""}. Hand ${managerName} something new.`
     : `Ask ${managerName} to plan some work, or create a task yourself.`;
 
   return (

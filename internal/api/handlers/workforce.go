@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"net/http"
 	"time"
 
@@ -37,8 +38,9 @@ func (h *WorkforceHandler) GetBoard(w http.ResponseWriter, r *http.Request) {
 	}
 
 	tasks, err := h.Tasks.ListTasks(r.Context(), repository.TaskFilter{
-		UserID: &userID,
-		Limit:  200,
+		UserID:  &userID,
+		Limit:   200,
+		Summary: true,
 	})
 	if err != nil {
 		httputil.ErrorJSON(w, err)
@@ -97,6 +99,22 @@ func (h *WorkforceHandler) GetBoard(w http.ResponseWriter, r *http.Request) {
 	if len(eventTaskIDs) > 0 {
 		latestEvents, _ = h.Tasks.GetLatestEventsForTasks(r.Context(), eventTaskIDs)
 	}
+	qualityIDs := make([]uuid.UUID, 0, len(included))
+	for _, item := range included {
+		if item.column == "done_today" || item.column == "failed" || item.column == "running" {
+			qualityIDs = append(qualityIDs, item.task.ID)
+		}
+	}
+	var qualityByTask map[uuid.UUID]*domain.TaskQuality
+	qualityBatchAvailable := false
+	if h.Quality != nil && len(qualityIDs) > 0 {
+		if batch, ok := h.Quality.(interface {
+			GetForTasks(context.Context, uuid.UUID, []uuid.UUID) (map[uuid.UUID]*domain.TaskQuality, error)
+		}); ok {
+			qualityByTask, err = batch.GetForTasks(r.Context(), userID, qualityIDs)
+			qualityBatchAvailable = err == nil
+		}
+	}
 
 	board := domain.NewWorkforceBoard()
 	for _, item := range included {
@@ -117,7 +135,11 @@ func (h *WorkforceHandler) GetBoard(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if h.Quality != nil && (item.column == "done_today" || item.column == "failed" || item.column == "running") {
-			if q, qErr := h.Quality.Get(r.Context(), userID, t.ID); qErr == nil && q != nil {
+			q := qualityByTask[t.ID]
+			if !qualityBatchAvailable {
+				q, _ = h.Quality.Get(r.Context(), userID, t.ID)
+			}
+			if q != nil {
 				card.Quality = &domain.BoardQuality{
 					Score:   q.Score,
 					Verdict: q.Verdict,

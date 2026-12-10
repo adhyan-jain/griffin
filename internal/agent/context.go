@@ -89,6 +89,12 @@ func (a *Agent) BrainContext(ctx context.Context, userID, convID uuid.UUID) (str
 // RecordUserTurn saves a user turn to the conversation store without running the Gemini loop.
 // Used when delegating a turn to the external brain.
 func (a *Agent) RecordUserTurn(ctx context.Context, userID, convID uuid.UUID, message string) (uuid.UUID, error) {
+	return a.RecordUserTurnWithIdempotency(ctx, userID, convID, message, nil)
+}
+
+// RecordUserTurnWithIdempotency persists the owner turn and its retry identity before
+// the queued brain task is created, so a reloaded chat can recover that exact identity.
+func (a *Agent) RecordUserTurnWithIdempotency(ctx context.Context, userID, convID uuid.UUID, message string, key *string) (uuid.UUID, error) {
 	conv, err := a.Store.GetConversation(ctx, userID, convID)
 	if err != nil {
 		return uuid.Nil, err
@@ -100,12 +106,17 @@ func (a *Agent) RecordUserTurn(ctx context.Context, userID, convID uuid.UUID, me
 		}
 	}
 	turnID := uuid.New()
+	idempotencyKey := ""
+	if key != nil {
+		idempotencyKey = *key
+	}
 	if err := a.Store.AppendTurn(ctx, &Turn{
 		ID:             turnID,
 		ConversationID: conv.ID,
 		UserID:         userID,
 		Role:           "user",
 		Text:           message,
+		IdempotencyKey: idempotencyKey,
 	}); err != nil {
 		return uuid.Nil, err
 	}

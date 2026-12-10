@@ -39,7 +39,7 @@ func TestProactiveRoutesAreMountedAndAuthenticated(t *testing.T) {
 		InboundEventRepo: inboundRepo,
 		InboundTriage:    triage,
 		InboxRepo:        repository.NewInboxRepository(env.DB.Pool),
-		GmailSyncer:      &service.GmailSyncer{InboxRepo: repository.NewInboxRepository(env.DB.Pool), Events: inboundRepo, Triage: triage},
+		GmailSyncer:      &service.GmailSyncer{InboxRepo: repository.NewInboxRepository(env.DB.Pool), Triage: triage},
 		DiscoveryRepo:    repository.NewDiscoveryRepository(env.DB.Pool),
 		TTS:              service.NewTTSService(t.TempDir()),
 	})

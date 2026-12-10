@@ -36,10 +36,11 @@ type jjConversationItem struct {
 }
 
 type jjTurnItem struct {
-	Role      string             `json:"role"`
-	Text      string             `json:"text"`
-	Actions   []agent.ActionView `json:"actions"`
-	CreatedAt time.Time          `json:"created_at"`
+	Role           string             `json:"role"`
+	Text           string             `json:"text"`
+	IdempotencyKey string             `json:"idempotency_key,omitempty"`
+	Actions        []agent.ActionView `json:"actions"`
+	CreatedAt      time.Time          `json:"created_at"`
 }
 
 func previewOf(s string) string {
@@ -96,7 +97,7 @@ func (h JJHistoryHandler) ConversationTurns(w http.ResponseWriter, r *http.Reque
 		for _, a := range t.Actions {
 			acts = append(acts, a.View())
 		}
-		items = append(items, jjTurnItem{Role: t.Role, Text: t.Text, Actions: acts, CreatedAt: t.CreatedAt})
+		items = append(items, jjTurnItem{Role: t.Role, Text: t.Text, IdempotencyKey: t.IdempotencyKey, Actions: acts, CreatedAt: t.CreatedAt})
 	}
 	httputil.JSON(w, http.StatusOK, map[string]any{"conversation_id": id.String(), "turns": items})
 }

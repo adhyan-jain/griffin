@@ -334,7 +334,7 @@ func (h *TaskHandler) ListTasks(w http.ResponseWriter, r *http.Request) {
 
 	if limitStr := query.Get("limit"); limitStr != "" {
 		if l, err := strconv.Atoi(limitStr); err == nil && l > 0 {
-			filter.Limit = l
+			filter.Limit = min(l, 100)
 		}
 	}
 
@@ -342,6 +342,23 @@ func (h *TaskHandler) ListTasks(w http.ResponseWriter, r *http.Request) {
 		if o, err := strconv.Atoi(offsetStr); err == nil && o >= 0 {
 			filter.Offset = o
 		}
+	}
+	filter.Summary = query.Get("summary") == "true"
+	if before := query.Get("before"); before != "" {
+		at, err := time.Parse(time.RFC3339Nano, before)
+		if err != nil {
+			http.Error(w, "invalid before timestamp", http.StatusBadRequest)
+			return
+		}
+		id, err := uuid.Parse(query.Get("before_id"))
+		if err != nil {
+			http.Error(w, "invalid before task id", http.StatusBadRequest)
+			return
+		}
+		filter.BeforeCreatedAt, filter.BeforeID = &at, &id
+	} else if query.Get("before_id") != "" {
+		http.Error(w, "before_id requires before timestamp", http.StatusBadRequest)
+		return
 	}
 
 	tasks, err := h.engine.ListTasks(r.Context(), filter)
@@ -538,6 +555,58 @@ func (h *TaskHandler) GetTaskEvents(w http.ResponseWriter, r *http.Request) {
 	// Verify ownership
 	if _, err := h.engine.GetTaskForUser(r.Context(), taskID, userID); err != nil {
 		httputil.ErrorJSON(w, err)
+		return
+	}
+
+	// Bounded activity history mode: return recent events or one older page.
+	if r.URL.Query().Has("latest") || r.URL.Query().Has("before_seq") {
+		limit := 200
+		if raw := r.URL.Query().Get("latest"); raw != "" {
+			parsed, parseErr := strconv.Atoi(raw)
+			if parseErr != nil || parsed < 1 {
+				http.Error(w, "invalid event page limit", http.StatusBadRequest)
+				return
+			}
+			limit = min(parsed, 200)
+		}
+		var events []*domain.TaskEvent
+		if raw := r.URL.Query().Get("before_seq"); raw != "" {
+			before, parseErr := strconv.ParseInt(raw, 10, 64)
+			if parseErr != nil || before < 1 {
+				http.Error(w, "invalid event cursor", http.StatusBadRequest)
+				return
+			}
+			pager, ok := h.taskRepo.(interface {
+				GetEventsBeforeSeq(context.Context, uuid.UUID, int64, int) ([]*domain.TaskEvent, error)
+			})
+			if !ok {
+				httputil.ErrorJSON(w, errors.New("event pagination is unavailable"))
+				return
+			}
+			events, err = pager.GetEventsBeforeSeq(r.Context(), taskID, before, limit)
+		} else {
+			pager, ok := h.taskRepo.(interface {
+				GetRecentEvents(context.Context, uuid.UUID, int) ([]*domain.TaskEvent, error)
+			})
+			if !ok {
+				httputil.ErrorJSON(w, errors.New("event pagination is unavailable"))
+				return
+			}
+			events, err = pager.GetRecentEvents(r.Context(), taskID, limit)
+		}
+		if err != nil {
+			httputil.ErrorJSON(w, err)
+			return
+		}
+		if events == nil {
+			events = []*domain.TaskEvent{}
+		}
+		var next, before int64
+		if len(events) > 0 {
+			before = events[0].Seq
+			next = events[len(events)-1].Seq
+		}
+		httputil.JSON(w, http.StatusOK, map[string]any{"events": events, "next": next, "before": before, "has_more": len(events) == limit})
 		return
 	}
 
