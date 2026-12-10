@@ -352,6 +352,10 @@ class ApiClient(private val store: SecretStore, private val prefs: android.conte
 
     fun renewLease(task: PhoneTask) { host("POST", "/api/v1/host/tasks/${task.id}/heartbeat", generation = task.generation) }
     fun completeTask(task: PhoneTask, response: String) { host("POST", "/api/v1/host/tasks/${task.id}/complete", JSONObject().put("output", JSONObject().put("response", response)), task.generation) }
+    fun completeSpotifyPlay(task: PhoneTask, response: String, query: String) {
+        val receipt = JSONObject().put("intent_id", task.id).put("claim_generation", task.generation).put("query", query).put("state", "play_requested")
+        host("POST", "/api/v1/host/tasks/${task.id}/complete", JSONObject().put("output", JSONObject().put("response", response).put("receipt", receipt)), task.generation)
+    }
     fun completeLaunch(task: PhoneTask) {
         val receipt = JSONObject().put("intent_id", task.id).put("claim_generation", task.generation)
             .put("state", "intent_accepted").put("package", task.launchPackage)

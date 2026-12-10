@@ -442,7 +442,9 @@ func (r *PostgresTaskRepository) completeTask(ctx context.Context, taskID uuid.U
 		WITH completed AS (UPDATE tasks
 		SET 
 			status = 'COMPLETED',
-            outcome=CASE WHEN input_payload->>'kind'='phone_app_launch' THEN 'verified' ELSE outcome END,
+            outcome=CASE WHEN input_payload->>'kind'='phone_app_launch' OR
+                              (input_payload->>'kind'='phone_control' AND input_payload->'phone_control'->>'action'='spotify_play')
+                         THEN 'verified' ELSE outcome END,
             waiting_reason=NULL,
 			output_payload = $1,
 			completed_at = $2,
@@ -457,6 +459,8 @@ func (r *PostgresTaskRepository) completeTask(ctx context.Context, taskID uuid.U
                ($5 IS NOT NULL AND input_payload->>'target_worker'=$4 AND input_payload->>'package'='com.spotify.music'
                 AND ($1::jsonb->'receipt') @> jsonb_build_object(
                     'intent_id',id,'claim_generation',claim_generation,'package',input_payload->>'package','state','intent_accepted')))
+          AND (input_payload->>'kind' IS DISTINCT FROM 'phone_control' OR input_payload->'phone_control'->>'action' IS DISTINCT FROM 'spotify_play' OR
+               ($1::jsonb->'receipt') @> jsonb_build_object('intent_id',id,'claim_generation',claim_generation,'query',input_payload->'phone_control'->>'query','state','play_requested'))
         RETURNING id,user_id,claim_generation)
         INSERT INTO task_events(task_id,user_id,event_type,message,metadata)
         SELECT id,user_id,'STATUS_CHANGE','Task execution completed successfully',

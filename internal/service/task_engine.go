@@ -177,7 +177,6 @@ func (e *TaskEngine) CreateTask(ctx context.Context, task *domain.Task, dependen
 			return nil, fmt.Errorf("%w: a fresh phone launch requires a permitted phone, package and deadline", domain.ErrValidation)
 		}
 	}
-
 	// 1. Determine initial status based on dependencies if not explicitly pre-set
 	if task.Status != domain.TaskStatusRunning && task.Status != domain.TaskStatusAwaitingApproval {
 		initialStatus := domain.TaskStatusQueued
@@ -319,6 +318,12 @@ func (e *TaskEngine) CompleteTask(ctx context.Context, taskID uuid.UUID, workerI
 		output = intent.VerifiedOutput(task, workerID, output)
 		if generation == nil || *generation != task.ClaimGeneration || output == nil {
 			return fmt.Errorf("%w: matching Android launch receipt required", domain.ErrValidation)
+		}
+	}
+	if intent := domain.SpotifyPlayOf(task); intent != nil {
+		output = intent.VerifiedOutput(task, workerID, output)
+		if output == nil {
+			return fmt.Errorf("%w: matching Spotify playback receipt required", domain.ErrValidation)
 		}
 	}
 	if e.prepareJJTurn != nil && domain.IsJJTurn(task) {

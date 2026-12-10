@@ -1457,4 +1457,4 @@ Accept polite voice wrappers such as “please play … on Spotify” and “can
 
 ### ADR-172. Persist Spotify playback as a phone-control task
 
-Explicit Spotify song requests from chat now have a deterministic server route that persists an owner-scoped `phone_control` task with the song query and `phone_apps` requirement. Android handles the new `spotify_play` action through the existing media-search intent and returns the local result. The Go route/domain tests pass. The backend route and APK must be released together; neither is deployed in this change because APK installation remains deferred.
+Explicit Spotify song requests from chat now have a deterministic server route that persists an owner-scoped `phone_control` task with the song query and `phone_apps` requirement. Android handles the new `spotify_play` action through the existing media-search intent and returns a claim-generation-bound receipt; the task becomes `verified` only for that receipt. The Go route/domain tests pass. The backend route and APK must be released together; neither is deployed in this change because APK installation remains deferred.

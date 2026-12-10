@@ -35,7 +35,8 @@ class PhoneRunner(
             if (task.launchPackage != null) { launchApp(task); return }
             task.control?.let { c ->
                 val r = runPhoneControl(c, ActionsPhoneControl(Actions(context)))
-                if (r.ok) api.completeTask(task, r.text) else api.failTask(task, r.text, retryable = false)
+                if (r.ok && c.action == "spotify_play") api.completeSpotifyPlay(task, r.text, c.query)
+                else if (r.ok) api.completeTask(task, r.text) else api.failTask(task, r.text, retryable = false)
                 return
             }
             try {
