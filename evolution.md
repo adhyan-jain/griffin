@@ -377,7 +377,7 @@ A synthetic regression demonstrated that a privileged chat-store caller could ap
 
 ### December 10, 2026 — Grounded interactive replies commit atomically
 
-JJ grounding remains before completion, but the prepared chat turn now travels separately from model output into the task completion transaction. This removes the crash gap between a completed task and its visible reply. A targeted checkpoint deletion avoids overwriting another task’s newer conversation state. The real grounding/store integration test verifies reply publication, checkpoint preservation and rollback on injected turn-write failure. This change is pending deployment alongside the staged migration-33 release gate.
+JJ grounding remains before completion, but the prepared chat turn now travels separately from model output into the task completion transaction. This removes the crash gap between a completed task and its visible reply. A targeted checkpoint deletion avoids overwriting another task’s newer conversation state. The real grounding/store integration test verifies reply publication, checkpoint preservation and rollback on injected turn-write failure. This change is pending backend deployment alongside the staged migration-33 rollout.
 
 ### December 10, 2026 — Failed routines and manual resume
 
@@ -386,3 +386,7 @@ Extended cadence durability from successful completion to terminal failure. Repl
 ### December 10, 2026 — Bedrock adapter and CI boundary
 
 Added an unconfigured Bedrock text adapter behind the reservation gateway. Synthetic HTTP tests compare count/inference payloads, enforce max output and medium effort, reject count denial and truncation, and verify a server failure produces one SDK inference attempt. The SDK normally retries; allowing that behind a single reservation could create ambiguous duplicate billing, so inference retries are disabled. Live profile access, matched token counting, typed tool calls and streaming remain unqualified.
+
+### December 10, 2026 — Populated migration 33 rehearsal
+
+After explicit owner approval, restored the encrypted pre-33 snapshot into an isolated local PostgreSQL instance, checked the 32-migration baseline, applied migration 33, and verified both new tables have forced RLS. Excluded only the unavailable Supabase Vault catalog entries from the local restore. The decrypted archive, database and WAL were removed. Production remains unchanged pending the separately authorized rollout.
