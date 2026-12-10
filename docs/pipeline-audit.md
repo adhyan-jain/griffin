@@ -141,6 +141,8 @@ Local follow-up adds the role to each pending assessment item while retaining it
 
 Commit `aeb6b57` shipped that assessment context in Lambda 93 with code SHA-256 `CpPuAsHGWjFoGOn8riFk0w1DGw8lUWt7toc+fuvD3B4=`. The standard API smoke checks passed. Worker archive SHA-256 `932986c2f98cc7151347b626b1c30c2f70cca7637600416e4c0f558fe465a793` was verified; EC2 reported `WORKER_OK`. Vercel reported success. No migration or model call was needed.
 
+Local hardening now binds worker completion/failure to the dispatched claim generation. Upgraded workers must present the matching `X-Griffin-Claim-Generation`; stale, expired, or reassigned claims are rejected before downstream hooks. Generation-zero workers remain compatible. `go build ./...` passes; rollout is pending.
+
 The lease reaper persists a cadence successor together with terminal lease expiry, status event, and failed-job notice. Its focused expiry-cadence regression and full sequential Go suite passed against disposable PostgreSQL. It shipped in Lambda 87 as recorded below. A follow-up changes the attempt trigger's provisional timeout classification to `UNKNOWN`, leaves usage/provider fields intact, and records `ATTEMPT_RECONCILED`; host fencing/reaper tests and the full Go suite passed. It shipped in Lambda 88 as recorded below.
 
 The stale-device sweep previously committed failure before the application scheduled cadence continuation. The checkout now commits `blocked/device_offline`, its event, terminal notice, and cadence successor together, while JJ-plan reconciliation remains post-commit. Existing and new device-wait PostgreSQL regressions passed; this shipped in Lambda 89 below.

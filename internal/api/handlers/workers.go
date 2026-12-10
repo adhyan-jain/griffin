@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/google/uuid"
@@ -94,6 +95,11 @@ func (h *WorkerHandler) CompleteTask(w http.ResponseWriter, r *http.Request) {
 		httputil.ErrorJSON(w, errors.Join(domain.ErrValidation, errors.New("invalid task_id format")))
 		return
 	}
+	r, err = h.bindClaim(r, taskID, workerID)
+	if err != nil {
+		httputil.ErrorJSON(w, err)
+		return
+	}
 
 	var req CompleteTaskRequest
 	_ = json.NewDecoder(r.Body).Decode(&req)
@@ -125,6 +131,11 @@ func (h *WorkerHandler) FailTask(w http.ResponseWriter, r *http.Request) {
 		httputil.ErrorJSON(w, errors.Join(domain.ErrValidation, errors.New("invalid task_id format")))
 		return
 	}
+	r, err = h.bindClaim(r, taskID, workerID)
+	if err != nil {
+		httputil.ErrorJSON(w, err)
+		return
+	}
 
 	var req FailTaskRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -144,6 +155,31 @@ func (h *WorkerHandler) FailTask(w http.ResponseWriter, r *http.Request) {
 	httputil.JSON(w, http.StatusOK, map[string]string{
 		"message": "Task failure recorded successfully",
 	})
+}
+
+// bindClaim carries the generation returned at claim time into finalization. Legacy generation-zero
+// workers remain compatible; once an upgraded claim exists, a missing or mismatched generation is stale.
+func (h *WorkerHandler) bindClaim(r *http.Request, taskID uuid.UUID, workerID string) (*http.Request, error) {
+	task, err := h.engine.GetTask(r.Context(), taskID)
+	if err != nil {
+		return nil, err
+	}
+	if task == nil || task.Status != domain.TaskStatusRunning || task.LeasedBy == nil || *task.LeasedBy != workerID ||
+		task.LeaseExpiresAt == nil || !task.LeaseExpiresAt.After(time.Now().UTC()) {
+		return nil, domain.ErrLeaseExpired
+	}
+	raw := r.Header.Get(domain.ClaimGenerationHeader)
+	if raw == "" {
+		if task.ClaimGeneration > 0 || task.ActiveAttemptID != nil {
+			return nil, domain.ErrLeaseExpired
+		}
+		return r, nil
+	}
+	generation, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil || generation < 0 || generation != task.ClaimGeneration {
+		return nil, domain.ErrLeaseExpired
+	}
+	return r.WithContext(domain.WithTaskClaim(r.Context(), taskID, generation)), nil
 }
 
 // ownsWorkerLease checks the authenticated worker identity and the generation of upgraded claims.
