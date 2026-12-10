@@ -1438,3 +1438,7 @@ Keep existing Gemini callsites operational during gradual gateway migration, but
 ### ADR-167. Expose the owner's latest morning shadow result
 
 Add an authenticated, read-only `GET /api/v1/brief/shadow` endpoint backed by the durable scheduled-operation ledger and scoped to the authenticated owner ID. A compact `/brief` page shows whether a run exists, its status/local run date, outcome, coverage and section items, plus up to seven recorded occurrences for reviewing the shadow window. It never triggers a scheduler tick or notification. This makes collection observable without changing existing brief delivery; production observation still depends on scheduler execution and database connectivity. Initial status view shipped in commit `a6bb70e`, Lambda 90 and the worker. Seven-run history shipped in `d7e75e0`, Lambda 91 and the worker; Vercel reported success.
+
+### ADR-168. Ground the priorities section in open high-priority tasks
+
+Populate the morning snapshot's priorities section with the current owner's open `CRITICAL_P0` and `HIGH_P1` tasks. Always label this source partial because priorities outside Griffin's task list are not observed; record a successful read timestamp even when the scoped task set is empty. This uses existing task data and adds no migration or write path. Local Go build passes; rollout is pending.
