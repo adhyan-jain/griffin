@@ -1422,3 +1422,7 @@ After explicit owner approval, restore the encrypted pre-33 production snapshot 
 ### ADR-163. Persist cadence continuation with expired-lease recovery
 
 The lease reaper processes bounded batches under row locks and skips rows another reaper holds. For each expired lease, status, retry count, failure reason, and a status event commit together. The attempt trigger's provisional `TIMED_OUT`/`FAILED` classification is reconciled to `UNKNOWN`; usage and provider telemetry are left intact, and an `ATTEMPT_RECONCILED` event records the reason. A terminal failure publishes the deterministic background-job notice and creates the cadence successor in that same transaction. Intermediate retries do not create successors. Queued phone launches past deadline are cancelled; an expired dispatched launch retains externally-unknown task outcome. Host/reaper regressions and the full Go suite passed. The complete behavior shipped in Lambda 88 and the worker.
+
+### ADR-164. Make stale device-wait failure effects transactional
+
+When a step waits past the device window without ever starting, select and lock it in a bounded `SKIP LOCKED` batch. In one transaction, mark it failed with `outcome=blocked` and `waiting_reason=device_offline`, append its status event, publish its deterministic job notice, and save its cadence successor. JJ plan reconciliation remains an idempotent post-commit follow-up. The device-wait and cadence regressions pass; this change awaits backend rollout.

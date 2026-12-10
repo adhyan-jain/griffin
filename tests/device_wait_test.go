@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -57,4 +58,32 @@ func TestStepsWaitingTooLongForADeviceFailWithAReason(t *testing.T) {
 	again, err := repo.ExpireStaleDeviceWaits(ctx, time.Duration(domain.DeviceWaitLimit)*time.Second)
 	require.NoError(t, err)
 	assert.Empty(t, again, "running it again changes nothing")
+}
+
+func TestExpiredDeviceWaitPersistsCadenceSuccessorAtomically(t *testing.T) {
+	env := SetupTestEnv(t)
+	defer env.Teardown()
+	ctx := context.Background()
+	u := CreateTestUser(t, env.DB, "devwait_cadence@example.com")
+	task, err := env.Engine.CreateTask(ctx, &domain.Task{UserID: u, Title: "Phone routine", Goal: "check", InputPayload: json.RawMessage(`{"requires":["messaging"],"cadence":"every 1 hour"}`)}, nil)
+	require.NoError(t, err)
+	_, err = env.DB.Pool.Exec(ctx, `UPDATE tasks SET created_at=now()-interval '7 hours' WHERE id=$1`, task.ID)
+	require.NoError(t, err)
+	repo := env.TaskRepo.(*repository.PostgresTaskRepository)
+	ids, err := repo.ExpireStaleDeviceWaits(ctx, time.Duration(domain.DeviceWaitLimit)*time.Second)
+	require.NoError(t, err)
+	require.Equal(t, []uuid.UUID{task.ID}, ids)
+
+	expected := domain.NextCadenceTask(task, time.Now().UTC())
+	require.NotNil(t, expected)
+	_, err = repo.GetTaskByID(ctx, expected.ID)
+	require.NoError(t, err)
+	var successors int
+	require.NoError(t, env.DB.Pool.QueryRow(ctx, `SELECT count(*) FROM tasks WHERE input_payload->>'follow_up_of'=$1`, task.ID.String()).Scan(&successors))
+	require.Equal(t, 1, successors)
+	ids, err = repo.ExpireStaleDeviceWaits(ctx, time.Duration(domain.DeviceWaitLimit)*time.Second)
+	require.NoError(t, err)
+	require.Empty(t, ids)
+	require.NoError(t, env.DB.Pool.QueryRow(ctx, `SELECT count(*) FROM tasks WHERE input_payload->>'follow_up_of'=$1`, task.ID.String()).Scan(&successors))
+	require.Equal(t, 1, successors)
 }

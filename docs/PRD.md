@@ -742,6 +742,8 @@ Dependency release now commits in the same PostgreSQL transaction as parent comp
 
 Recurring tasks: successful completion, terminal failure, and expired-lease recovery now persist the next occurrence atomically and deduplicate by stable successor identity. Expired active attempts are reconciled to `UNKNOWN` without replacing recorded usage/provider telemetry. Full-suite validation passed before Lambda 88 rollout.
 
+Steps that wait too long for a host now record `blocked/device_offline`, their event, terminal job notice, and recurring successor together in PostgreSQL. Focused integration coverage passes; rollout is pending.
+
 Successful background-agent job reports and grounded interactive JJ replies commit atomically with completion. Cross-owner conversation destinations and failed reply writes abort completion. Terminal failure notices and proposal replay are deployed with those effects.
 
 Terminal background-job failure notices now commit with the failure transition; intermediate retries publish nothing. Proposal publication persists an operation at completion and retries through the scheduler, with stable identities preventing duplicate approvals after partial writes or owner decisions. Interactive JJ turns and notification delivery remain outstanding durable effects.

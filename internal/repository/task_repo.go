@@ -1424,30 +1424,71 @@ const DeviceWaitReason = "No laptop or phone running the Griffin host came onlin
 // request sat "Running" for days. It returns the ids it failed so their plans can be brought up to date.
 func (r *PostgresTaskRepository) ExpireStaleDeviceWaits(ctx context.Context, wait time.Duration) ([]uuid.UUID, error) {
 	now := time.Now().UTC()
-	rows, err := r.pool.Query(ctx, `
-		WITH expired AS (
-			UPDATE tasks SET status = 'FAILED', failure_reason = $1, completed_at = $2, updated_at = $2,
-				leased_by = NULL, lease_expires_at = NULL
-			WHERE status IN ('QUEUED', 'RETRYING') AND started_at IS NULL AND COALESCE(scheduled_for, created_at) < $3 AND `+needsHandsSQL("")+` AND COALESCE(input_payload->>'kind', '') <> 'jj_turn'
-			RETURNING id
-		), logged AS (
-			INSERT INTO task_events (task_id, event_type, message, created_at)
-			SELECT id, 'STATUS_CHANGE', 'Failed: no device came online to do this step', $2 FROM expired
-		)
-		SELECT id FROM expired`, DeviceWaitReason, now, now.Add(-wait))
+	tx, err := r.pool.Begin(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("expire device waits: %w", err)
+		return nil, fmt.Errorf("begin device-wait expiry transaction: %w", err)
 	}
-	defer rows.Close()
-	var ids []uuid.UUID
+	defer tx.Rollback(ctx)
+	rows, err := tx.Query(ctx, `SELECT id, user_id, workspace_id, parent_id, root_id, assigned_agent_id,
+		manager_domain, title, goal, input_payload, output_payload, status, priority, idempotency_key,
+		leased_by, lease_expires_at, retry_count, max_retries, failure_reason, scheduled_for, started_at,
+		completed_at, created_at, updated_at, claim_generation, active_attempt_id, deadline_at, outcome, waiting_reason
+		FROM tasks WHERE status IN ('QUEUED','RETRYING') AND started_at IS NULL
+		AND COALESCE(scheduled_for,created_at) < $1 AND `+needsHandsSQL("")+`
+		AND COALESCE(input_payload->>'kind','') <> 'jj_turn'
+		ORDER BY COALESCE(scheduled_for,created_at),id LIMIT 100 FOR UPDATE SKIP LOCKED`, now.Add(-wait))
+	if err != nil {
+		return nil, fmt.Errorf("select stale device waits: %w", err)
+	}
+	var candidates []*domain.Task
 	for rows.Next() {
-		var id uuid.UUID
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
+		task, scanErr := scanTask(rows)
+		if scanErr != nil {
+			rows.Close()
+			return nil, fmt.Errorf("scan stale device wait: %w", scanErr)
 		}
-		ids = append(ids, id)
+		candidates = append(candidates, task)
 	}
-	return ids, rows.Err()
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, fmt.Errorf("read stale device waits: %w", err)
+	}
+	rows.Close()
+
+	repo := NewPostgresTaskRepository(tx)
+	var ids []uuid.UUID
+	for _, task := range candidates {
+		failed, err := scanTask(tx.QueryRow(ctx, `UPDATE tasks SET status='FAILED', failure_reason=$1,
+			outcome='blocked', waiting_reason='device_offline',
+			completed_at=$2, updated_at=$2, leased_by=NULL, lease_expires_at=NULL
+			WHERE id=$3 AND status IN ('QUEUED','RETRYING') RETURNING id, user_id, workspace_id, parent_id, root_id, assigned_agent_id,
+			manager_domain, title, goal, input_payload, output_payload, status, priority, idempotency_key,
+			leased_by, lease_expires_at, retry_count, max_retries, failure_reason, scheduled_for, started_at,
+			completed_at, created_at, updated_at, claim_generation, active_attempt_id, deadline_at, outcome, waiting_reason`,
+			DeviceWaitReason, now, task.ID))
+		if err != nil {
+			return nil, fmt.Errorf("fail stale device wait: %w", err)
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO task_events(task_id,user_id,event_type,message,metadata,created_at)
+			VALUES($1,$2,'STATUS_CHANGE','Failed: no device came online to do this step',
+			jsonb_build_object('previous_status',$3::text,'new_status','FAILED','reason','device_offline'),$4)`,
+			failed.ID, failed.UserID, task.Status, now); err != nil {
+			return nil, fmt.Errorf("record stale device wait failure: %w", err)
+		}
+		if err := repo.publishJob(ctx, failed, domain.FailedJobPublication(failed, DeviceWaitReason)); err != nil {
+			return nil, fmt.Errorf("publish stale device wait failure: %w", err)
+		}
+		if next := domain.NextCadenceTask(failed, now); next != nil {
+			if err := repo.ensureCadenceSuccessor(ctx, failed, next); err != nil {
+				return nil, fmt.Errorf("persist stale device cadence successor: %w", err)
+			}
+		}
+		ids = append(ids, failed.ID)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, fmt.Errorf("commit device-wait expiry transaction: %w", err)
+	}
+	return ids, nil
 }
 
 // DeferToHost puts a running task back in the queue and marks it as needing a host that runs an agent, so only

@@ -394,3 +394,5 @@ After explicit owner approval, restored the encrypted pre-33 snapshot into an is
 ### December 10, 2026 — Expired routines keep their cadence
 
 Lease expiry previously handled retry exhaustion but skipped the routine's next occurrence. The reaper now locks a bounded batch and commits expiry state, event history, terminal job notice, and deterministic cadence successor together. The follow-up reconciles the database trigger's provisional `TIMED_OUT`/`FAILED` attempt to `UNKNOWN`, retaining usage/provider fields and logging `ATTEMPT_RECONCILED`. Host/reaper tests and the full Go suite passed. These changes shipped in Lambda 87 and 88 respectively; API smoke and worker checksum/service checks passed.
+
+The separate stale-device sweep also had an update-then-callback gap. It now locks bounded batches and persists `blocked/device_offline`, the status event, terminal notice, and cadence successor in one transaction. JJ plan reconciliation stays after commit and is idempotent. Focused PostgreSQL tests pass; deployment is pending.

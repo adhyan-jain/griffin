@@ -131,6 +131,8 @@ The unconfigured Bedrock text adapter uses pinned SDK `bedrockruntime v1.65.0`, 
 
 The lease reaper persists a cadence successor together with terminal lease expiry, status event, and failed-job notice. Its focused expiry-cadence regression and full sequential Go suite passed against disposable PostgreSQL. It shipped in Lambda 87 as recorded below. A follow-up changes the attempt trigger's provisional timeout classification to `UNKNOWN`, leaves usage/provider fields intact, and records `ATTEMPT_RECONCILED`; host fencing/reaper tests and the full Go suite passed. It shipped in Lambda 88 as recorded below.
 
+The stale-device sweep previously committed failure before the application scheduled cadence continuation. The checkout now commits `blocked/device_offline`, its event, terminal notice, and cadence successor together, while JJ-plan reconciliation remains post-commit. Existing and new device-wait PostgreSQL regressions pass. This follow-up is pending rollout.
+
 ### December 10 migration 33 and backend rollout
 
 The encrypted pre-33 backup was restored after explicit approval into isolated local PostgreSQL. All 32 prior checksums matched; migration 33 applied and both tables' forced RLS was verified. The temporary decrypted archive, database and WAL were removed. A read-only production preflight then matched the same 32-checksum baseline. Migration 33 applied successfully in production; a read-only follow-up showed 33 versions and forced RLS plus owner policies on both tables.
