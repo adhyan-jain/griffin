@@ -49,8 +49,8 @@ func TestTheAlumniBatchIsPlainCodeAndItsMessagesPassTheRules(t *testing.T) {
 	if len(repo.approvals) != 2 {
 		t.Fatalf("both messages follow the owner's own template and pass: %d approvals, events %v", len(repo.approvals), repo.events)
 	}
-	if !strings.Contains(repo.created[0].Goal, "ACM VIT") || strings.Contains(repo.created[1].Goal, "ACM") {
-		t.Fatal("ACM is named only to the ACM alum")
+	if !strings.Contains(repo.created[0].Goal, "Adhyan Jain") || !strings.Contains(repo.created[0].Goal, "https://github.com/adhyan-jain") {
+		t.Fatal("cold DM uses the owner's intro and GitHub link")
 	}
 	if !strings.Contains(repo.created[0].Goal, domain.ResumeFiles["AI/ML"]) {
 		t.Fatalf("the AI/ML resume goes to the ML engineer:\n%s", repo.created[0].Goal)

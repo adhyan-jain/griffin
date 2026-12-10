@@ -261,7 +261,7 @@ var allowedCaps = map[string]bool{
 	"FIFO": true, "IEEE": true, "CEAF": true, "SGLANG": true,
 	"HTTP": true, "HTML": true, "JSON": true, "REST": true,
 	"UUID": true, "DBMS": true, "ACID": true, "MUC": true,
-	"CGPA": true, "SDE": true, "ACM": true, "VIT": true, "CSE": true,
+	"CGPA": true, "SDE": true, "ACM": true, "VIT": true, "CSE": true, "NLP": true,
 }
 
 // Capitalised words any message may use without them being a claim.
@@ -576,21 +576,23 @@ func AlumniMessageFor(firstName, company string, acm bool) string {
 	return AlumniMessageWith(firstName, company, acm, AlumniOpts{})
 }
 
-// AlumniMessageWith is the LinkedIn DM (at most 100 words): fellow VITian, one ask naming the role when known, and
-// the resume link. It names no project: the resume carries them.
-func AlumniMessageWith(firstName, company string, acm bool, o AlumniOpts) string {
-	offer := "My resume is attached and I can provide anything the referral form needs."
-	if o.ResumeURL != "" {
-		offer = "I can provide anything the referral form needs. Resume: " + o.ResumeURL
+// AlumniMessageWith is the LinkedIn cold DM (at most 100 words) with the owner's intro, role-matched resume link,
+// and GitHub profile.
+func AlumniMessageWith(firstName, company string, _ bool, o AlumniOpts) string {
+	resume := o.ResumeURL
+	if resume == "" {
+		resume = ResumeShareURLs["sde"]
 	}
-	return DraftParts{
-		Channel:  ChannelLinkedInDM,
-		Greeting: fmt.Sprintf("Hi %s, hope you're doing well!", firstName),
-		Who:      o.who(acm),
-		Ask:      o.ask(company),
-		Offer:    offer,
-		Close:    "Thanks so much, no worries if not possible! Best, Adhyan",
-	}.Render()
+	var b strings.Builder
+	fmt.Fprintf(&b, "Hey %s,\n\n", firstName)
+	b.WriteString("I'm Adhyan Jain, a B.Tech CSE student primarily interested in backend engineering, AI/ML, and intelligent software systems.\n\n")
+	b.WriteString("I've been independently building projects involving AI agents, NLP, knowledge graphs, and backend architectures.\n\n")
+	fmt.Fprintf(&b, "I'm currently exploring internship opportunities and would love to contribute to what you're building at %s.\n\n", company)
+	b.WriteString("I'd appreciate it if you could consider my profile for any relevant opportunities.\n\n")
+	fmt.Fprintf(&b, "Resume: %s\n", resume)
+	b.WriteString("GitHub: https://github.com/adhyan-jain\n\n")
+	b.WriteString("Looking forward to connecting!")
+	return b.String()
 }
 
 // AlumniNoteFor is the LinkedIn connection note, at most 300 characters. The resume link is dropped if the note

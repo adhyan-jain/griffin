@@ -52,8 +52,8 @@ func TestTheNextAlumniToMessageArePickedInCodeACMFirst(t *testing.T) {
 	if ps[0].Contact.Name != "Sara Iyer" || ps[1].Contact.Name != "Ravi Kumar" || ps[2].Contact.Name != "Meera Das" {
 		t.Fatalf("ACM first, then other clubs, then the rest: %s, %s, %s", ps[0].Contact.Name, ps[1].Contact.Name, ps[2].Contact.Name)
 	}
-	if !strings.Contains(ps[0].Contact.Message, "ACM") || strings.Contains(ps[1].Contact.Message, "ACM") || strings.Contains(ps[2].Contact.Message, "ACM") {
-		t.Fatal("ACM is named only to the ACM alum")
+	if !strings.Contains(ps[0].Contact.Message, "Adhyan Jain") || !strings.Contains(ps[0].Contact.Message, "https://github.com/adhyan-jain") {
+		t.Fatal("cold DM template includes intro and GitHub link")
 	}
 	if ps[0].Resume != ResumeFiles["AI/ML"] || ps[1].Resume != ResumeFiles["backend"] || ps[2].Resume != ResumeFiles["software engineering"] {
 		t.Fatalf("the resume follows the alum's role: %s %s %s", ps[0].Resume, ps[1].Resume, ps[2].Resume)

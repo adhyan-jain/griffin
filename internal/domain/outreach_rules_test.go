@@ -171,15 +171,12 @@ func TestAContactNeedsAVerifiedProfileLinkAndAClearAsk(t *testing.T) {
 func TestTheAlumniMessageNamesACMOnlyForACMPeopleAndIsShort(t *testing.T) {
 	plain := AlumniMessageFor("Riya", "Razorpay", false)
 	acm := AlumniMessageFor("Riya", "Razorpay", true)
-	if strings.Contains(plain, "ACM") || !strings.Contains(acm, "ACM") {
-		t.Fatalf("ACM only for ACM people:\n%s\n---\n%s", plain, acm)
-	}
 	for _, m := range []string{plain, acm} {
+		if strings.Contains(m, "ACM") {
+			t.Fatalf("cold DM template must not mention ACM:\n%s", m)
+		}
 		c := engineer()
 		c.Message = m
-		if strings.Contains(m, "ACM") {
-			c.Club = "ACM VIT"
-		}
 		if p := CheckOutreach(c, ownerFacts); len(p) != 0 {
 			t.Errorf("the owner's own template must pass the rules: %v\n%s", p, m)
 		}
@@ -225,8 +222,8 @@ func TestTheAlumniMessageIsOneShotWithoutMeetingAsks(t *testing.T) {
 				t.Errorf("acm=%v: message contains meeting ask %q:\n%s", acm, bad, m)
 			}
 		}
-		if !strings.Contains(mLower, "referring") && !strings.Contains(mLower, "pointing") {
-			t.Errorf("acm=%v: message must contain referral or pointer ask:\n%s", acm, m)
+		if !strings.Contains(mLower, "consider") && !strings.Contains(mLower, "referring") && !strings.Contains(mLower, "pointing") {
+			t.Errorf("acm=%v: message must contain clear ask:\n%s", acm, m)
 		}
 	}
 }
@@ -377,8 +374,14 @@ func TestAlumniNoteAndDMNameNoProjectAndLinkTheRightResume(t *testing.T) {
 			if strings.Contains(m, "ComputeHive") || strings.Contains(m, "EchoTales") || strings.Contains(m, "Palni") {
 				t.Errorf("no project in the message: %s", m)
 			}
-			if !strings.Contains(m, "fellow VITian") || !strings.Contains(m, url) {
-				t.Errorf("needs opener and resume link: %s", m)
+			if !strings.Contains(m, url) {
+				t.Errorf("needs resume link: %s", m)
+			}
+			if m == note && !strings.Contains(m, "fellow VITian") {
+				t.Errorf("note needs fellow VITian opener: %s", m)
+			}
+			if m == dm && (!strings.Contains(m, "Adhyan Jain") || !strings.Contains(m, "https://github.com/adhyan-jain")) {
+				t.Errorf("dm needs intro and github link: %s", m)
 			}
 			ct := engineer()
 			ct.Company = c.company
