@@ -407,4 +407,4 @@ The priorities section was previously always unavailable. It now reads the owner
 
 Pending assessment entries now include their stored role alongside company and platform, with the existing deadline shown as due time. Mailbox coverage remains unknown. Commit `aeb6b57` shipped in Lambda 93 and the worker; Vercel reported success.
 
-Worker finalization now binds the claim generation returned by dispatch into completion and failure requests. A stale or reassigned upgraded worker is rejected before engine hooks can publish replies, proposals, or other downstream effects; generation-zero workers remain compatible. The repository build passes and deployment is pending.
+Worker finalization now binds the claim generation returned by dispatch into completion and failure requests. A stale or reassigned upgraded worker is rejected before engine hooks can publish replies, proposals, or other downstream effects; generation-zero workers remain compatible. Commit `d9f027a` shipped in Lambda 94 and the worker after two transient EC2 capacity retries; the final checksum/service check passed.

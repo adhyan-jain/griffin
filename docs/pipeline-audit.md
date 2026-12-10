@@ -143,6 +143,8 @@ Commit `aeb6b57` shipped that assessment context in Lambda 93 with code SHA-256 
 
 Local hardening now binds worker completion/failure to the dispatched claim generation. Upgraded workers must present the matching `X-Griffin-Claim-Generation`; stale, expired, or reassigned claims are rejected before downstream hooks. Generation-zero workers remain compatible. `go build ./...` passes; rollout is pending.
 
+Commit `d9f027a` shipped this fence in Lambda version 94 with code SHA-256 `0sE8Bzmw45/232tCKT5g6HiNtyUdsXnuQM0r2vq7Hc8=`. API smoke checks passed. The worker archive SHA-256 `7d2dbd8d8701ff6a58d1dad5cc7e09c05c54f115955791e80c6fc093b83aa97c` was verified on EC2, which reported `WORKER_OK` after two `InsufficientInstanceCapacity` retries. No migration or model call was needed. Vercel status for `d9f027a` is success.
+
 The lease reaper persists a cadence successor together with terminal lease expiry, status event, and failed-job notice. Its focused expiry-cadence regression and full sequential Go suite passed against disposable PostgreSQL. It shipped in Lambda 87 as recorded below. A follow-up changes the attempt trigger's provisional timeout classification to `UNKNOWN`, leaves usage/provider fields intact, and records `ATTEMPT_RECONCILED`; host fencing/reaper tests and the full Go suite passed. It shipped in Lambda 88 as recorded below.
 
 The stale-device sweep previously committed failure before the application scheduled cadence continuation. The checkout now commits `blocked/device_offline`, its event, terminal notice, and cadence successor together, while JJ-plan reconciliation remains post-commit. Existing and new device-wait PostgreSQL regressions passed; this shipped in Lambda 89 below.

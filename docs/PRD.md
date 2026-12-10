@@ -770,4 +770,4 @@ The snapshot's priorities section now reads open critical/high-priority tasks fo
 
 Assessment cards in the snapshot now include company, role, platform, and any recorded deadline. They remain partial because mailbox sync coverage is unknown. This shipped in `aeb6b57` to Lambda 93; Vercel reported success.
 
-Worker completion and failure routes now propagate the dispatch claim generation into repository finalization. Stale upgraded workers are rejected before downstream completion effects run; legacy generation-zero workers remain compatible. This local hardening change is pending rollout.
+Worker completion and failure routes now propagate the dispatch claim generation into repository finalization. Stale upgraded workers are rejected before downstream completion effects run; legacy generation-zero workers remain compatible. This shipped in `d9f027a` to Lambda 94 and the worker.

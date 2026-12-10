@@ -1449,4 +1449,4 @@ Show company, role, and platform for pending assessment records, with their stor
 
 ### ADR-170. Bind worker finalization to the dispatched claim generation
 
-Worker completion and failure handlers now read the task lease before invoking the engine and carry a valid `X-Griffin-Claim-Generation` header into the repository context. Upgraded claims reject missing, malformed, mismatched, expired, or reassigned generations before completion hooks can run. Legacy generation-zero workers remain compatible. Heartbeat and repository SQL retain their existing fencing checks. No schema change; rollout pending.
+Worker completion and failure handlers now read the task lease before invoking the engine and carry a valid `X-Griffin-Claim-Generation` header into the repository context. Upgraded claims reject missing, malformed, mismatched, expired, or reassigned generations before completion hooks can run. Legacy generation-zero workers remain compatible. Heartbeat and repository SQL retain their existing fencing checks. No schema change. Shipped in `d9f027a`, Lambda 94 and the worker.
