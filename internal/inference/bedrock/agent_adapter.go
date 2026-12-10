@@ -149,9 +149,13 @@ func (a *AgentAdapter) input(p AgentPayload, maxOutput int64) (*runtime.Converse
 				if role != types.ConversationRoleAssistant || call.ID == "" || call.Name == "" {
 					return nil, domain.ErrValidation
 				}
+				args := call.Args
+				if args == nil {
+					args = map[string]any{}
+				}
 				m.Content = append(m.Content, &types.ContentBlockMemberToolUse{Value: types.ToolUseBlock{
-					ToolUseId: aws.String(call.ID), Name: aws.String(call.Name), Type: types.ToolUseType("function"),
-					Input: document.NewLazyDocument(call.Args),
+					ToolUseId: aws.String(call.ID), Name: aws.String(call.Name),
+					Input: document.NewLazyDocument(args),
 				}})
 			case part.FunctionResponse != nil:
 				response := part.FunctionResponse

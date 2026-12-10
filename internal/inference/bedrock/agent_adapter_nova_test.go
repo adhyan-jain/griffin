@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"testing"
 
+	"github.com/aws/aws-sdk-go-v2/service/bedrockruntime/types"
 	"github.com/stretchr/testify/require"
 
 	"github.com/griffin/core/internal/provider/gemini"
@@ -39,4 +40,7 @@ func TestAgentInputAcceptsModelRoleToolRound(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, in.Messages, 3)
 	require.Equal(t, "assistant", string(in.Messages[1].Role))
+	tu, ok := in.Messages[1].Content[0].(*types.ContentBlockMemberToolUse)
+	require.True(t, ok)
+	require.Empty(t, tu.Value.Type)
 }
