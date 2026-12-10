@@ -27,3 +27,16 @@ func TestAgentInputOmitsEffortForNova(t *testing.T) {
 	require.NoError(t, err)
 	require.Nil(t, in.OutputConfig)
 }
+
+func TestAgentInputAcceptsModelRoleToolRound(t *testing.T) {
+	a := &AgentAdapter{Client: apiStub{}, ModelID: "global.amazon.nova-2-lite-v1:0"}
+	call := gemini.FunctionCall{ID: "t1", Name: "daily_brief", Args: map[string]any{}}
+	in, err := a.input(AgentPayload{Contents: []gemini.Content{
+		{Role: "user", Parts: []gemini.Part{{Text: "whats on my plate today"}}},
+		{Role: "model", Parts: []gemini.Part{{FunctionCall: &call}}},
+		{Role: "user", Parts: []gemini.Part{{FunctionResponse: &gemini.FunctionResponse{ID: "t1", Name: "daily_brief", Response: map[string]any{"result": "ok"}}}}},
+	}}, 100)
+	require.NoError(t, err)
+	require.Len(t, in.Messages, 3)
+	require.Equal(t, "assistant", string(in.Messages[1].Role))
+}

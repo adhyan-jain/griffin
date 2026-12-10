@@ -110,7 +110,11 @@ func (a *AgentAdapter) input(p AgentPayload, maxOutput int64) (*runtime.Converse
 		input.System = []types.SystemContentBlock{&types.SystemContentBlockMemberText{Value: p.System}}
 	}
 	for _, c := range p.Contents {
-		role := types.ConversationRole(c.Role)
+		roleName := c.Role
+		if roleName == "model" { // the agent loop stores the model's own turns with Gemini's role name
+			roleName = "assistant"
+		}
+		role := types.ConversationRole(roleName)
 		if role != types.ConversationRoleUser && role != types.ConversationRoleAssistant {
 			return nil, domain.ErrValidation
 		}
