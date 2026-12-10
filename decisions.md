@@ -1454,3 +1454,7 @@ Worker completion and failure handlers now read the task lease before invoking t
 ### ADR-171. Broaden deterministic Spotify voice phrasing without APK rollout
 
 Accept polite voice wrappers such as “please play … on Spotify” and “can you play … on Spotify please” in the Android local parser, while keeping generic play commands on the existing media path. This remains zero-inference and preserves the explicit song query. The source and unit cases are committed, but APK installation stays deferred; the targeted Gradle test was blocked before compilation by the installed Android toolchain reporting `26.0.2.1`.
+
+### ADR-172. Persist Spotify playback as a phone-control task
+
+Explicit Spotify song requests from chat now have a deterministic server route that persists an owner-scoped `phone_control` task with the song query and `phone_apps` requirement. Android handles the new `spotify_play` action through the existing media-search intent and returns the local result. The Go route/domain tests pass. The backend route and APK must be released together; neither is deployed in this change because APK installation remains deferred.

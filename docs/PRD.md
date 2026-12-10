@@ -773,3 +773,5 @@ Assessment cards in the snapshot now include company, role, platform, and any re
 Worker completion and failure routes now propagate the dispatch claim generation into repository finalization. Stale upgraded workers are rejected before downstream completion effects run; legacy generation-zero workers remain compatible. This shipped in `d9f027a` to Lambda 94 and the worker.
 
 Named Spotify playback voice requests now tolerate polite phrasing while remaining deterministic and model-free. The Android source change is committed for the next APK release; no APK was installed or updated. The targeted Gradle test was blocked before compilation by the local Android toolchain mismatch.
+
+The server now persists explicit Spotify song requests as owner-scoped phone-control tasks, allowing the device to execute them through the same durable claim/receipt path as other phone work. Backend and APK release remain coupled and are pending the deferred APK window.

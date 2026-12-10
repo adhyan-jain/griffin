@@ -14,6 +14,7 @@ class PhoneControlTest {
         override fun timer(seconds: Int, label: String): String { calls += "timer $seconds $label"; return "Timer set for 10 minutes in your Clock app." }
         override fun openApp(name: String): String { calls += "app $name"; return reply }
         override fun openUrl(url: String): String { calls += "url $url"; return "Opening $url." }
+        override fun spotifyPlay(query: String): String { calls += "spotify $query"; return "Asked Spotify to play $query." }
     }
 
     private fun parse(json: String) = parsePhoneControl(JSONObject(json))
@@ -45,6 +46,13 @@ class PhoneControlTest {
         assertFalse(runPhoneControl(parse("""{"action":"open_url","url":"intent://x#Intent;end"}""")!!, f).ok)
         assertFalse(runPhoneControl(parse("""{"action":"open_url","url":"javascript:alert(1)"}""")!!, f).ok)
         assertEquals(1, f.calls.size)
+    }
+
+    @Test fun `spotify playback uses the explicit query`() {
+        val f = Fake()
+        val r = runPhoneControl(parse("""{"action":"spotify_play","query":"believer"}""")!!, f)
+        assertTrue(r.ok)
+        assertEquals(listOf("spotify believer"), f.calls)
     }
 
     @Test fun `an app that is not found fails with the phone's words`() {

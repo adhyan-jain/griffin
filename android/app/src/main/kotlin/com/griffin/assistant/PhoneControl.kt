@@ -12,6 +12,7 @@ data class PhoneControl(
     val days: List<Int> = emptyList(),
     val name: String = "",
     val url: String = "",
+    val query: String = "",
 )
 
 /** What the phone does for a [PhoneControl]. [Actions] is the real one; tests use a fake. Each returns the sentence for the owner. */
@@ -20,6 +21,7 @@ interface PhoneControlOps {
     fun timer(seconds: Int, label: String): String
     fun openApp(name: String): String
     fun openUrl(url: String): String
+    fun spotifyPlay(query: String): String
 }
 
 class ActionsPhoneControl(private val actions: Actions) : PhoneControlOps {
@@ -27,9 +29,10 @@ class ActionsPhoneControl(private val actions: Actions) : PhoneControlOps {
     override fun timer(seconds: Int, label: String) = actions.timer(seconds, label)
     override fun openApp(name: String) = actions.openApp(name)
     override fun openUrl(url: String) = actions.openUrl(url)
+    override fun spotifyPlay(query: String) = actions.spotifyPlay(query)
 }
 
-val PHONE_CONTROL_ACTIONS = setOf("set_alarm", "set_timer", "open_app", "open_url")
+val PHONE_CONTROL_ACTIONS = setOf("set_alarm", "set_timer", "open_app", "open_url", "spotify_play")
 
 /** Reads the task's `phone_control` object, or null when the task is not one. Bad values become a [PhoneControl] that [runPhoneControl] refuses. */
 fun parsePhoneControl(o: JSONObject?): PhoneControl? {
@@ -39,6 +42,7 @@ fun parsePhoneControl(o: JSONObject?): PhoneControl? {
     return PhoneControl(
         action = action, hour = o.optInt("hour", -1), minute = o.optInt("minute", -1), seconds = o.optInt("seconds", 0),
         label = o.optString("label").trim(), days = days, name = o.optString("name").trim(), url = o.optString("url").trim(),
+        query = o.optString("query").trim(),
     )
 }
 
@@ -59,6 +63,8 @@ fun runPhoneControl(c: PhoneControl, ops: PhoneControlOps): PhoneControlResult {
         else done(ops.openApp(c.name), "Opening")
         "open_url" -> if (!Actions.isWebUrl(c.url)) PhoneControlResult(false, "Only http and https links can be opened.")
         else done(ops.openUrl(c.url), "Opening")
+        "spotify_play" -> if (c.query.isBlank()) PhoneControlResult(false, "Tell me which song to play on Spotify.")
+        else done(ops.spotifyPlay(c.query), "Asked Spotify")
         else -> PhoneControlResult(false, "Unknown phone action.")
     }
 }

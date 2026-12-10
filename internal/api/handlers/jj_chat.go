@@ -276,6 +276,12 @@ func (h *JJChatHandler) PostMessage(w http.ResponseWriter, r *http.Request) {
 		h.launchSpotify(w, r, userID, conversationID, req.IdempotencyKey)
 		return
 	}
+	if agentWants(req, message) {
+		if query, ok := domain.SpotifyPlayQuery(message); ok {
+			h.launchSpotifyPlay(w, r, userID, conversationID, query, req.IdempotencyKey)
+			return
+		}
+	}
 	managerName := ResolveManagerName(r.Context(), h.profiles, userID)
 	var respExtra map[string]any
 	if h.self != nil && !req.NewTask && h.runSelfCommand(w, r, userID, conversationID, message, managerName) {
@@ -578,6 +584,58 @@ func (h *JJChatHandler) launchSpotify(w http.ResponseWriter, r *http.Request, us
 		return
 	}
 	httputil.JSON(w, http.StatusCreated, map[string]any{"kind": "conversation", "conversation_id": conversation, "task_id": task.ID, "response": "Waiting for " + host.Name + " to open Spotify. This request expires in two minutes.", "deadline_at": deadline})
+}
+
+func (h *JJChatHandler) launchSpotifyPlay(w http.ResponseWriter, r *http.Request, user, conversation uuid.UUID, query string, key *string) {
+	ctx := r.Context()
+	if key != nil {
+		scoped := fmt.Sprintf("phone-spotify-play:%x", sha256.Sum256([]byte(*key)))
+		key = &scoped
+		if task, err := h.tasks.GetTaskByIdempotencyKey(ctx, user, *key); err == nil {
+			h.writeDuplicate(w, task, conversation)
+			return
+		} else if !errors.Is(err, domain.ErrNotFound) {
+			httputil.ErrorJSON(w, err)
+			return
+		}
+	}
+	if h.phoneTarget == nil {
+		httputil.JSON(w, http.StatusOK, map[string]any{"kind": "conversation", "conversation_id": conversation, "response": "Phone control is unavailable."})
+		return
+	}
+	host, note, err := h.phoneTarget(ctx, user)
+	if err != nil {
+		httputil.ErrorJSON(w, err)
+		return
+	}
+	if host == nil {
+		httputil.JSON(w, http.StatusOK, map[string]any{"kind": "conversation", "conversation_id": conversation, "response": note})
+		return
+	}
+	payload, _ := json.Marshal(map[string]any{
+		"kind": "phone_control", "target_worker": host.WorkerID(), "requires": []string{domain.HostCapPhoneApps},
+		"phone_control": map[string]string{"action": "spotify_play", "query": query},
+	})
+	now := time.Now()
+	if h.now != nil {
+		now = h.now()
+	}
+	deadline := now.Add(domain.PhoneLaunchWindow)
+	reason := "awaiting_device"
+	title := "Play " + query + " on Spotify"
+	task, err := h.tasks.CreateTask(ctx, &domain.Task{UserID: user, Title: title, Goal: title, ManagerDomain: "personal_ops", Priority: domain.TaskPriorityHighP1, InputPayload: payload, IdempotencyKey: key, DeadlineAt: &deadline, WaitingReason: &reason}, nil)
+	if errors.Is(err, domain.ErrIdempotentConflict) && key != nil {
+		task, err = h.tasks.GetTaskByIdempotencyKey(ctx, user, *key)
+		if err == nil {
+			h.writeDuplicate(w, task, conversation)
+			return
+		}
+	}
+	if err != nil {
+		httputil.ErrorJSON(w, err)
+		return
+	}
+	httputil.JSON(w, http.StatusCreated, map[string]any{"kind": "conversation", "conversation_id": conversation, "task_id": task.ID, "response": "Waiting for " + host.Name + " to play " + query + " on Spotify.", "deadline_at": deadline})
 }
 
 func (h *JJChatHandler) writeDuplicate(w http.ResponseWriter, existing *domain.Task, fallbackConv uuid.UUID) {
