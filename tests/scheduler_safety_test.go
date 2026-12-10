@@ -39,8 +39,9 @@ func TestExpiredCadenceLeasePersistsOneSuccessor(t *testing.T) {
 	userID := CreateTestUser(t, env.DB, "expired_cadence@example.com")
 	task, err := env.Engine.CreateTask(ctx, &domain.Task{UserID: userID, Title: "Routine", Goal: "check", MaxRetries: 1, InputPayload: json.RawMessage(`{"cadence":"every 2 hours"}`)}, nil)
 	require.NoError(t, err)
-	_, err = env.TaskRepo.ClaimTaskByID(ctx, task.ID, "worker", time.Minute)
+	claimed, err := env.Engine.ClaimTask(domain.WithFencedDispatch(ctx), "worker", time.Minute)
 	require.NoError(t, err)
+	require.Equal(t, task.ID, claimed.ID)
 	_, err = env.DB.Pool.Exec(ctx, `UPDATE tasks SET lease_expires_at=now()-interval '1 second' WHERE id=$1`, task.ID)
 	require.NoError(t, err)
 
@@ -50,6 +51,20 @@ func TestExpiredCadenceLeasePersistsOneSuccessor(t *testing.T) {
 	failed, err := env.TaskRepo.GetTaskByID(ctx, task.ID)
 	require.NoError(t, err)
 	require.Equal(t, domain.TaskStatusFailed, failed.Status)
+	attempts, err := env.TaskRepo.GetAttempts(ctx, task.ID)
+	require.NoError(t, err)
+	require.Len(t, attempts, 1)
+	require.Equal(t, "UNKNOWN", attempts[0].Status)
+	require.Nil(t, attempts[0].Usage)
+	events, err := env.TaskRepo.GetEvents(ctx, task.ID)
+	require.NoError(t, err)
+	reconciled := false
+	for _, event := range events {
+		if event.EventType == "ATTEMPT_RECONCILED" && string(event.Metadata) != "" {
+			reconciled = true
+		}
+	}
+	require.True(t, reconciled, "expired attempt should have a reconciliation event")
 
 	expected := domain.NextCadenceTask(task, time.Now().UTC())
 	require.NotNil(t, expected)

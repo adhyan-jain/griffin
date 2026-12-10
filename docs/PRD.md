@@ -740,7 +740,7 @@ Named voice requests such as “play Believer on Spotify” now have a local typ
 
 Dependency release now commits in the same PostgreSQL transaction as parent completion and the corresponding status events. Shared children are serialized across concurrent parent completions. These durable effects are deployed with chat publication and proposal replay; lease-expiry continuation is tracked below.
 
-Recurring tasks: successful completion and terminal failure now persist the next occurrence atomically and deduplicate by stable successor identity. Expired-lease terminal continuation is implemented and its full-suite result is recorded in the audit; rollout is pending.
+Recurring tasks: successful completion, terminal failure, and expired-lease recovery now persist the next occurrence atomically and deduplicate by stable successor identity. The full suite passed before Lambda 87 rollout. Expired active attempts are reconciled to `UNKNOWN` without replacing recorded usage/provider telemetry; this follow-up passed full-suite validation and awaits rollout.
 
 Successful background-agent job reports and grounded interactive JJ replies commit atomically with completion. Cross-owner conversation destinations and failed reply writes abort completion. Terminal failure notices and proposal replay are deployed with those effects.
 
@@ -756,6 +756,6 @@ Shared chat-store writes now verify destination conversation ownership and rejec
 
 Grounded interactive JJ reply publication now has a transactional PostgreSQL path: the task result, assistant turn and per-task checkpoint cleanup commit together. Tests verify another active task’s state survives and injected publication failure rolls back completion. This code shipped in Lambda 86.
 
-Cadence continuation now commits on terminal failure as well as success. Manual resume of an earlier failed occurrence reuses its existing successor, preventing both duplicate routines and an aborted recovered completion. Lease expiry now uses the same transaction for terminal failure and successor creation; the tested change is pending backend rollout.
+Cadence continuation now commits on terminal failure as well as success. Manual resume of an earlier failed occurrence reuses its existing successor, preventing both duplicate routines and an aborted recovered completion. Lease expiry uses the same transaction for terminal failure and successor creation. These paths shipped in Lambda 87.
 
 Bedrock adapter: text-only CountTokens/Converse implementation and synthetic HTTP tests shipped in Lambda 86, but it remains unconfigured and disabled. Runtime IAM, supported count target/profile binding, price snapshots, typed tools, streaming, real canaries and caller migration remain open. CI guards direct SDK/HTTP bypasses with an explicit legacy Gemini exception.

@@ -756,6 +756,27 @@ func (r *PostgresTaskRepository) ReapExpiredLeases(ctx context.Context) (int64, 
 		if err != nil {
 			return 0, fmt.Errorf("mark expired task lease: %w", err)
 		}
+		if task.ActiveAttemptID != nil {
+			previousAttemptStatus := "TIMED_OUT"
+			if phoneLaunch {
+				previousAttemptStatus = "FAILED"
+			}
+			attempt, err := tx.Exec(ctx, `UPDATE task_attempts SET status='UNKNOWN',
+				error_message='lease expired without heartbeat; provider result and usage are unknown'
+				WHERE id=$1 AND task_id=$2 AND status=$3`, *task.ActiveAttemptID, task.ID, previousAttemptStatus)
+			if err != nil {
+				return 0, fmt.Errorf("mark expired attempt outcome unknown: %w", err)
+			}
+			if attempt.RowsAffected() != 1 {
+				return 0, fmt.Errorf("mark expired attempt outcome unknown: expected one %s attempt, updated %d", previousAttemptStatus, attempt.RowsAffected())
+			}
+			if _, err := tx.Exec(ctx, `INSERT INTO task_events(task_id,user_id,event_type,message,metadata)
+				VALUES($1,$2,'ATTEMPT_RECONCILED','Expired attempt outcome and usage are unknown',
+				jsonb_build_object('previous_status',$3::text,'status','UNKNOWN','claim_generation',$4::bigint,'attempt_id',$5::text,'usage_preserved',true))`,
+				updated.ID, updated.UserID, previousAttemptStatus, task.ClaimGeneration, task.ActiveAttemptID.String()); err != nil {
+				return 0, fmt.Errorf("record expired attempt reconciliation: %w", err)
+			}
+		}
 		if _, err := tx.Exec(ctx, `INSERT INTO task_events(task_id,user_id,event_type,message,metadata)
 			VALUES($1,$2,'STATUS_CHANGE',$3,jsonb_build_object('previous_status','RUNNING','new_status',$4::text))`,
 			updated.ID, updated.UserID, reason, status); err != nil {

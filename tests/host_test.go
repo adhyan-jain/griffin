@@ -685,7 +685,7 @@ func TestReclaimedHostRejectsPreviousGeneration(t *testing.T) {
 		t.Fatal(code)
 	}
 	attempts := attemptsOf(t, e, task.ID)
-	if len(attempts) != 2 || attempts[0].Status != "TIMED_OUT" || attempts[1].Status != "COMPLETED" {
+	if len(attempts) != 2 || attempts[0].Status != "UNKNOWN" || attempts[1].Status != "COMPLETED" {
 		t.Fatalf("unexpected attempts: %+v", attempts)
 	}
 }
