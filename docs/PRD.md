@@ -768,4 +768,4 @@ The morning-shadow rollout now has an owner-visible status surface: an authentic
 
 The snapshot's priorities section now reads open critical/high-priority tasks for the owner. It remains explicitly partial because personal priorities outside Griffin's task list are not connected. This shipped in `e76f1fc` to Lambda 92; Vercel reported success.
 
-Assessment cards in the snapshot now include company, role, platform, and any recorded deadline. They remain partial because mailbox sync coverage is unknown. Local rollout is pending.
+Assessment cards in the snapshot now include company, role, platform, and any recorded deadline. They remain partial because mailbox sync coverage is unknown. This shipped in `aeb6b57` to Lambda 93; Vercel reported success.

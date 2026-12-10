@@ -405,4 +405,4 @@ The morning shadow had no owner-facing inspection path. Added an authenticated, 
 
 The priorities section was previously always unavailable. It now reads the owner's open critical and high-priority Griffin tasks, with honest partial coverage and a verified read time even when no matching tasks exist. Anything outside Griffin's task list remains unknown. This additive read uses the existing schema. Commit `e76f1fc` shipped in Lambda 92 and the worker; Vercel reported success.
 
-Pending assessment entries now include their stored role alongside company and platform, with the existing deadline shown as due time. Mailbox coverage remains unknown. This read-only presentation improvement compiles and awaits rollout.
+Pending assessment entries now include their stored role alongside company and platform, with the existing deadline shown as due time. Mailbox coverage remains unknown. Commit `aeb6b57` shipped in Lambda 93 and the worker; Vercel reported success.
