@@ -1461,3 +1461,7 @@ Explicit Spotify song requests from chat now have a deterministic server route t
 ### ADR-173. Derive scheduler health from durable activity
 
 The authenticated system-status endpoint now reports scheduler health from the latest owner-scoped `scheduled_operations.updated_at` observed at request time. No activity remains `unknown`; activity within five minutes is `ok`; older activity is `degraded`. The probe is optional at the handler boundary so existing in-memory stores remain compatible, and it adds no migration or scheduler side effect. This is source-complete and awaits the next backend rollout.
+
+### ADR-174. Make Spotify playback intent tolerant across app versions
+
+The Android Spotify action now tries the package-bound media-search intent, then Android's resolver, then Spotify's `spotify:search:` URI. This handles Spotify builds that do not register the package-bound action while preserving the explicit song query. The response remains honest that playback itself is not confirmed; APK installation remains deferred.

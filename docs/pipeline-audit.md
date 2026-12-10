@@ -151,6 +151,8 @@ Local follow-up adds a server route that persists explicit Spotify song requests
 
 The next local roadmap increment makes scheduler health evidence-based: `/api/v1/system/status` derives the scheduler state from the latest owner-scoped scheduled-operation activity, with explicit unknown and stale states. The focused handler tests pass. This source change is not yet deployed; the live backend remains Lambda 94 while the deferred Spotify route and APK are kept coupled.
 
+The Android Spotify action has also been hardened with resolver and `spotify:search:` fallbacks for app-version differences. It is source-only until the APK release window; playback remains explicitly unconfirmed.
+
 The lease reaper persists a cadence successor together with terminal lease expiry, status event, and failed-job notice. Its focused expiry-cadence regression and full sequential Go suite passed against disposable PostgreSQL. It shipped in Lambda 87 as recorded below. A follow-up changes the attempt trigger's provisional timeout classification to `UNKNOWN`, leaves usage/provider fields intact, and records `ATTEMPT_RECONCILED`; host fencing/reaper tests and the full Go suite passed. It shipped in Lambda 88 as recorded below.
 
 The stale-device sweep previously committed failure before the application scheduled cadence continuation. The checkout now commits `blocked/device_offline`, its event, terminal notice, and cadence successor together, while JJ-plan reconciliation remains post-commit. Existing and new device-wait PostgreSQL regressions passed; this shipped in Lambda 89 below.

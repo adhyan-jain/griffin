@@ -413,3 +413,5 @@ The Android parser now accepts polite wrappers around explicit Spotify playback 
 
 The Spotify path now has a durable server-side counterpart: chat persists an owner-scoped phone-control task for an explicit song query, and Android's phone-control runner executes `spotify_play` using the existing media-search intent. A matching generation/query receipt is required before the task is marked verified. Go domain and handler tests pass. Release is intentionally held until the matching APK can ship with the backend route.
 The system-status scheduler component now reads the latest durable scheduled-operation activity instead of remaining hard-coded unknown. It reports unknown when no activity exists, healthy activity within five minutes, and degraded stale activity. Focused handler tests pass; rollout remains coupled to the next safe backend release.
+
+The Android Spotify action now retries through the resolver and Spotify search URI when a package-bound media-search intent is rejected. It still reports playback as unconfirmed, so no false success is claimed.

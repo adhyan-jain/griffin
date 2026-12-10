@@ -231,17 +231,30 @@ class Actions(private val context: Context) {
 
     fun spotifyPlay(query: String): String {
         if (query.isBlank()) return "Tell me which song to play on Spotify."
-        val intent = Intent(android.provider.MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH)
-            .setPackage("com.spotify.music")
+        val search = Intent(android.provider.MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH)
             .putExtra(android.app.SearchManager.QUERY, query)
             .putExtra(android.provider.MediaStore.EXTRA_MEDIA_FOCUS, "vnd.android.cursor.item/audio")
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val spotifySearch = Intent(Intent.ACTION_VIEW, Uri.parse("spotify:search:${Uri.encode(query)}"))
+            .setPackage("com.spotify.music")
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         return try {
-            context.startActivity(intent)
+            // Some Spotify versions reject a package-bound media-search intent; retry
+            // through Android's resolver before falling back to Spotify's search URI.
+            val packageSearch = Intent(search).setPackage("com.spotify.music")
+            try {
+                context.startActivity(packageSearch)
+            } catch (_: android.content.ActivityNotFoundException) {
+                try {
+                    context.startActivity(search)
+                } catch (_: android.content.ActivityNotFoundException) {
+                    context.startActivity(spotifySearch)
+                }
+            }
             "Asked Spotify to play $query. Playback has not been confirmed."
-        } catch (e: android.content.ActivityNotFoundException) {
+        } catch (_: android.content.ActivityNotFoundException) {
             "Spotify could not accept a song request on this phone. Open Spotify and search for $query."
-        } catch (e: SecurityException) {
+        } catch (_: SecurityException) {
             "Android blocked the Spotify song request. Open Spotify and try again."
         }
     }
