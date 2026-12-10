@@ -40,6 +40,19 @@ export default function BriefPage() {
             {snapshot && <Badge variant="outline">{snapshot.outcome}</Badge>}
             {latest?.last_error && <p className="w-full text-sm text-destructive">{latest.last_error}</p>}
           </div>
+          {report.history.length > 1 && <section className="space-y-2">
+            <h2 className="text-sm font-semibold">Recent saved runs</h2>
+            <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+              {report.history.map((run) => {
+                const outcome = run.result?.outcome;
+                return <div key={run.run_key} className="flex items-center justify-between gap-2 rounded-lg border bg-card px-3 py-2 text-sm">
+                  <span className="tabular-nums">{run.run_key}</span>
+                  <span className="text-right text-muted-foreground">{outcome ?? run.status}</span>
+                </div>;
+              })}
+            </div>
+            <p className="text-xs text-muted-foreground">Up to seven recorded occurrences. Missing dates are not counted as successful runs.</p>
+          </section>}
           {snapshot?.sections?.length ? <div className="grid gap-3 md:grid-cols-2">
             {snapshot.sections.map((section) => (
               <article key={section.name} className="rounded-xl border bg-card p-4">

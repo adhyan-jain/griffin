@@ -132,15 +132,18 @@ export interface MorningShadow {
   sections: MorningShadowSection[];
 }
 
+export interface MorningShadowRun {
+  run_key: string;
+  status: string;
+  result?: MorningShadow;
+  last_error?: string;
+  updated_at: string;
+}
+
 export interface MorningShadowStatus {
   available: boolean;
-  latest: null | {
-    run_key: string;
-    status: string;
-    result?: MorningShadow;
-    last_error?: string;
-    updated_at: string;
-  };
+  latest: MorningShadowRun | null;
+  history: MorningShadowRun[];
 }
 
 export interface MemoryDoc {

@@ -42,17 +42,43 @@ func NewOperationRepository(pool database.Querier) *OperationRepository {
 
 // LatestResult returns the most recently updated occurrence for this user and operation type.
 func (r *OperationRepository) LatestResult(ctx context.Context, userID uuid.UUID, opType string) (*OperationResult, error) {
-	var out OperationResult
-	err := r.pool.QueryRow(ctx, `SELECT run_key, status, result, last_error, updated_at
-		FROM scheduled_operations WHERE user_id=$1 AND op_type=$2
-		ORDER BY created_at DESC LIMIT 1`, userID, opType).Scan(&out.RunKey, &out.Status, &out.Result, &out.LastError, &out.UpdatedAt)
-	if errors.Is(err, pgx.ErrNoRows) {
+	rows, err := r.RecentResults(ctx, userID, opType, 1)
+	if err != nil {
+		return nil, err
+	}
+	if len(rows) == 0 {
 		return nil, nil
 	}
-	if err != nil {
-		return nil, fmt.Errorf("read latest operation result: %w", err)
+	return &rows[0], nil
+}
+
+// RecentResults returns the newest persisted occurrences, bounded to at most 30 rows.
+func (r *OperationRepository) RecentResults(ctx context.Context, userID uuid.UUID, opType string, limit int) ([]OperationResult, error) {
+	if limit < 1 {
+		limit = 1
 	}
-	return &out, nil
+	if limit > 30 {
+		limit = 30
+	}
+	rows, err := r.pool.Query(ctx, `SELECT run_key, status, result, last_error, updated_at
+		FROM scheduled_operations WHERE user_id=$1 AND op_type=$2
+		ORDER BY created_at DESC LIMIT $3`, userID, opType, limit)
+	if err != nil {
+		return nil, fmt.Errorf("read recent operation results: %w", err)
+	}
+	defer rows.Close()
+	results := make([]OperationResult, 0, limit)
+	for rows.Next() {
+		var result OperationResult
+		if err := rows.Scan(&result.RunKey, &result.Status, &result.Result, &result.LastError, &result.UpdatedAt); err != nil {
+			return nil, fmt.Errorf("scan recent operation result: %w", err)
+		}
+		results = append(results, result)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate recent operation results: %w", err)
+	}
+	return results, nil
 }
 
 // Claim takes the run (userID, opType, runKey) if nobody has finished it and nobody else holds an

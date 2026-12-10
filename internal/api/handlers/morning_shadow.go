@@ -16,11 +16,15 @@ func MorningShadowHandler(ops *repository.OperationRepository) http.HandlerFunc 
 			httputil.ErrorJSON(w, err)
 			return
 		}
-		result, err := ops.LatestResult(r.Context(), userID, "brief_morning_shadow")
+		history, err := ops.RecentResults(r.Context(), userID, "brief_morning_shadow", 7)
 		if err != nil {
 			httputil.ErrorJSON(w, err)
 			return
 		}
-		httputil.JSON(w, http.StatusOK, map[string]any{"available": result != nil, "latest": result})
+		var latest *repository.OperationResult
+		if len(history) > 0 {
+			latest = &history[0]
+		}
+		httputil.JSON(w, http.StatusOK, map[string]any{"available": latest != nil, "latest": latest, "history": history})
 	}
 }
