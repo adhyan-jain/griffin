@@ -303,10 +303,15 @@ func (h *JJChatHandler) PostMessage(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "LinkedIn scan could not be queued; no other action was started.", http.StatusServiceUnavailable)
 			return
 		}
-		if h.runBrainTurn(w, r, userID, conversationID, message, req) {
+		// The configured chat agent (Bedrock) answers by default. The Antigravity brain turn takes confident
+		// coding requests, and is otherwise only the fallback when the agent cannot answer.
+		if h.isCodingRequest(message) && h.runBrainTurn(w, r, userID, conversationID, message, req) {
 			return
 		}
 		if h.runAgent(w, r, userID, conversationID, message, managerName, req, history) {
+			return
+		}
+		if h.runBrainTurn(w, r, userID, conversationID, message, req) {
 			return
 		}
 	}
@@ -945,6 +950,15 @@ func getDurationEnv(key string, def time.Duration) time.Duration {
 		}
 	}
 	return def
+}
+
+// isCodingRequest reports whether the system-1 router is confident the message is engineering work.
+func (h *JJChatHandler) isCodingRequest(message string) bool {
+	if h.router == nil {
+		return false
+	}
+	route := h.router.Route(message)
+	return route.Confident && route.Domain == "engineering"
 }
 
 func (h *JJChatHandler) runBrainTurn(w http.ResponseWriter, r *http.Request, userID, conversationID uuid.UUID, message string, req JJMessageRequest) bool {

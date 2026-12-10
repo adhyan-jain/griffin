@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -54,10 +55,23 @@ func (r *recordingAgent) BrainContext(_ context.Context, _, _ uuid.UUID) (string
 	return "Brain system prompt context", nil
 }
 
+func TestJJChat_AgentAnswersEvenWhenEC2Warm(t *testing.T) {
+	wake := &stateWake{state: runner.RunnerStateRunning}
+	h, store, _ := newChat(wake, true)
+	fa := &fakeAgent{res: &agent.Result{Reply: "Answer from Bedrock"}}
+	h.WithAgent(fa)
+
+	code, env := sendChat(t, h, uuid.New(), `{"message":"whats on my plate today"}`, nil)
+
+	require.Equal(t, http.StatusOK, code)
+	assert.Equal(t, "Answer from Bedrock", env.Data.Response)
+	assert.Empty(t, store.tasks, "a warm worker must not take chat away from the configured agent")
+}
+
 func TestJJChat_BrainTurn_WhenEC2Warm(t *testing.T) {
 	wake := &stateWake{state: runner.RunnerStateRunning}
 	h, store, _ := newChat(wake, true)
-	ag := &recordingAgent{}
+	ag := &recordingAgent{fakeAgent: fakeAgent{err: errors.New("agent unavailable")}} // the brain is the fallback when the agent cannot answer
 	h.WithAgent(ag)
 
 	user := uuid.New()
@@ -99,7 +113,7 @@ func TestJJChat_BrainTurn_WhenEC2Warm(t *testing.T) {
 func TestJJChat_BrainTurn_WhenEC2ColdAndLaptopOnline(t *testing.T) {
 	wake := &stateWake{state: runner.RunnerStateStopped}
 	h, store, _ := newChat(wake, true)
-	ag := &recordingAgent{}
+	ag := &recordingAgent{fakeAgent: fakeAgent{err: errors.New("agent unavailable")}} // the brain is the fallback when the agent cannot answer
 	h.WithAgent(ag)
 	h.WithDeviceCheck(func(_ context.Context, _ uuid.UUID, caps []string) bool {
 		for _, c := range caps {
