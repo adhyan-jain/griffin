@@ -740,7 +740,7 @@ Named voice requests such as “play Believer on Spotify” now have a local typ
 
 Dependency release now commits in the same PostgreSQL transaction as parent completion and the corresponding status events. Shared children are serialized across concurrent parent completions. These durable effects are deployed with chat publication and proposal replay; lease-expiry continuation is tracked below.
 
-Recurring tasks: successful completion, terminal failure, and expired-lease recovery now persist the next occurrence atomically and deduplicate by stable successor identity. The full suite passed before Lambda 87 rollout. Expired active attempts are reconciled to `UNKNOWN` without replacing recorded usage/provider telemetry; this follow-up passed full-suite validation and awaits rollout.
+Recurring tasks: successful completion, terminal failure, and expired-lease recovery now persist the next occurrence atomically and deduplicate by stable successor identity. Expired active attempts are reconciled to `UNKNOWN` without replacing recorded usage/provider telemetry. Full-suite validation passed before Lambda 88 rollout.
 
 Successful background-agent job reports and grounded interactive JJ replies commit atomically with completion. Cross-owner conversation destinations and failed reply writes abort completion. Terminal failure notices and proposal replay are deployed with those effects.
 
