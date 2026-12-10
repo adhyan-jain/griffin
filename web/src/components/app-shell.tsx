@@ -21,6 +21,7 @@ import {
   MoreHorizontal,
   Settings,
   ShieldCheck,
+  Sunrise,
   Sun,
   Table2,
   type LucideIcon,
@@ -51,6 +52,7 @@ const SECONDARY: NavItem[] = [
   { href: "/alumni", label: "Alumni", icon: GraduationCap },
   { href: "/vault", label: "Library", icon: FolderOpen },
   { href: "/memory", label: "Memory", icon: BookOpen },
+  { href: "/brief", label: "Brief", icon: Sunrise },
   { href: "/devices", label: "Devices", icon: Laptop },
   { href: "/settings", label: "Settings", icon: Settings },
 ];

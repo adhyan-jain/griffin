@@ -131,6 +131,10 @@ The unconfigured Bedrock text adapter uses pinned SDK `bedrockruntime v1.65.0`, 
 
 The inference-boundary gate now tracks all 23 existing production packages that import the legacy Gemini client and rejects any new importer. Its synthetic bypass fixture and repository scan passed. This makes the migration exception explicit; existing paid calls remain outside the reservation ledger until moved one caller at a time.
 
+### Owner-visible morning shadow status
+
+The local implementation adds an authenticated `GET /api/v1/brief/shadow` read from the latest `brief_morning_shadow` scheduled operation for the current owner and a `/brief` page for run status, outcome, source coverage, and section items. A missing occurrence is presented as “no run recorded” without invoking work. This does not prove production collection: Supabase connectivity previously failed before an observation could be confirmed. `go build ./...`, frontend typecheck and ESLint pass. Push, Lambda rollout and Vercel status are pending.
+
 The lease reaper persists a cadence successor together with terminal lease expiry, status event, and failed-job notice. Its focused expiry-cadence regression and full sequential Go suite passed against disposable PostgreSQL. It shipped in Lambda 87 as recorded below. A follow-up changes the attempt trigger's provisional timeout classification to `UNKNOWN`, leaves usage/provider fields intact, and records `ATTEMPT_RECONCILED`; host fencing/reaper tests and the full Go suite passed. It shipped in Lambda 88 as recorded below.
 
 The stale-device sweep previously committed failure before the application scheduled cadence continuation. The checkout now commits `blocked/device_offline`, its event, terminal notice, and cadence successor together, while JJ-plan reconciliation remains post-commit. Existing and new device-wait PostgreSQL regressions passed; this shipped in Lambda 89 below.

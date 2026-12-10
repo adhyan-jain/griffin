@@ -111,6 +111,38 @@ export interface UsageReport {
   totals: EngineUsage;
 }
 
+export interface MorningShadowItem {
+  id: string;
+  text: string;
+  recorded_at?: string | null;
+  due_at?: string | null;
+}
+
+export interface MorningShadowSection {
+  name: string;
+  state: string;
+  coverage: string;
+  last_verified_at?: string | null;
+  items: MorningShadowItem[];
+}
+
+export interface MorningShadow {
+  as_of: string;
+  outcome: string;
+  sections: MorningShadowSection[];
+}
+
+export interface MorningShadowStatus {
+  available: boolean;
+  latest: null | {
+    run_key: string;
+    status: string;
+    result?: MorningShadow;
+    last_error?: string;
+    updated_at: string;
+  };
+}
+
 export interface MemoryDoc {
   kind: "soul" | "user" | "memory";
   content: string;
@@ -1336,6 +1368,7 @@ export const api = {
     fetchWithAuth<TaskEventStreamResponse>(`/api/v1/tasks/${id}/events?after=${after}&wait=${wait}`, opts),
   getWorkforceBoard: (opts?: ReqOpts) => fetchWithAuth<WorkforceBoard>("/api/v1/workforce/board", opts),
   getUsage: (days = 1, opts?: ReqOpts) => fetchWithAuth<UsageReport>(`/api/v1/usage?days=${days}`, opts),
+  getMorningShadow: (opts?: ReqOpts) => fetchWithAuth<MorningShadowStatus>("/api/v1/brief/shadow", opts),
   getMemoryDoc: (kind: MemoryDoc["kind"], opts?: ReqOpts) => fetchWithAuth<MemoryDoc>(`/api/v1/memory/${kind}`, opts),
   saveMemoryDoc: (kind: MemoryDoc["kind"], content: string, baseVersion: number) =>
     fetchWithAuth<{ kind: MemoryDoc["kind"]; version: number; updated_at: string }>(`/api/v1/memory/${kind}`, {

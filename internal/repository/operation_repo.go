@@ -20,6 +20,15 @@ type Operation struct {
 	Attempts int
 }
 
+// OperationResult is the most recent persisted occurrence for a user's operation type.
+type OperationResult struct {
+	RunKey    string          `json:"run_key"`
+	Status    string          `json:"status"`
+	Result    json.RawMessage `json:"result,omitempty"`
+	LastError string          `json:"last_error,omitempty"`
+	UpdatedAt time.Time       `json:"updated_at"`
+}
+
 // OperationRepository is the durable ledger behind proactive operations: idempotent claims with
 // leases and retry/backoff, plus persistent cursors. It replaces in-memory "already sent" maps.
 type OperationRepository struct {
@@ -29,6 +38,21 @@ type OperationRepository struct {
 // NewOperationRepository constructs an OperationRepository.
 func NewOperationRepository(pool database.Querier) *OperationRepository {
 	return &OperationRepository{pool: pool}
+}
+
+// LatestResult returns the most recently updated occurrence for this user and operation type.
+func (r *OperationRepository) LatestResult(ctx context.Context, userID uuid.UUID, opType string) (*OperationResult, error) {
+	var out OperationResult
+	err := r.pool.QueryRow(ctx, `SELECT run_key, status, result, last_error, updated_at
+		FROM scheduled_operations WHERE user_id=$1 AND op_type=$2
+		ORDER BY created_at DESC LIMIT 1`, userID, opType).Scan(&out.RunKey, &out.Status, &out.Result, &out.LastError, &out.UpdatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read latest operation result: %w", err)
+	}
+	return &out, nil
 }
 
 // Claim takes the run (userID, opType, runKey) if nobody has finished it and nobody else holds an

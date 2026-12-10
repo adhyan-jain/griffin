@@ -763,3 +763,5 @@ Grounded interactive JJ reply publication now has a transactional PostgreSQL pat
 Cadence continuation now commits on terminal failure as well as success. Manual resume of an earlier failed occurrence reuses its existing successor, preventing both duplicate routines and an aborted recovered completion. Lease expiry uses the same transaction for terminal failure and successor creation. These paths shipped in Lambda 87.
 
 Bedrock adapter: text-only CountTokens/Converse implementation and synthetic HTTP tests shipped in Lambda 86, but it remains unconfigured and disabled. Runtime IAM, supported count target/profile binding, price snapshots, typed tools, streaming, real canaries and caller migration remain open. CI guards direct SDK/HTTP bypasses with an explicit legacy Gemini exception.
+
+The morning-shadow rollout now has a local owner-visible status surface: an authenticated read-only endpoint returns the latest owner-scoped operation, and `/brief` displays its outcome, coverage, and sections. The scheduler flag remains enabled in production, but the first stored observation is unverified due to database connectivity. This code is not deployed yet.

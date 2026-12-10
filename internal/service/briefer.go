@@ -49,6 +49,9 @@ type Briefer struct {
 	sent map[string]string // fallback dedup: user:kind -> local day
 }
 
+// MorningShadowOperations exposes the read-only operation ledger to the owner-facing status route.
+func (b *Briefer) MorningShadowOperations() *repository.OperationRepository { return b.Ops }
+
 func (b *Briefer) now() time.Time {
 	if b.Now != nil {
 		return b.Now()

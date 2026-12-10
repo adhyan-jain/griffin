@@ -278,6 +278,11 @@ func NewServer(deps ServerDependencies) *Server {
 	}
 	if deps.Briefer != nil {
 		mux.Handle("GET /api/v1/brief", userAuth(handlers.BriefHandler(deps.Briefer)))
+		if source, ok := deps.Briefer.(interface {
+			MorningShadowOperations() *repository.OperationRepository
+		}); ok && source.MorningShadowOperations() != nil {
+			mux.Handle("GET /api/v1/brief/shadow", userAuth(handlers.MorningShadowHandler(source.MorningShadowOperations())))
+		}
 	}
 	if deps.InboundEventRepo != nil || deps.InboundTriage != nil {
 		inboundHandler := handlers.NewInboundEventHandler(deps.InboundTriage, deps.InboundEventRepo)

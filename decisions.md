@@ -1434,3 +1434,7 @@ The live Lambda's API Gateway integration targets the unqualified function, so i
 ### ADR-166. Require an inventory entry for every legacy Gemini caller
 
 Keep existing Gemini callsites operational during gradual gateway migration, but have CI fail when a new production package imports `internal/provider/gemini`. The 23 current importing files are individually listed in `cmd/check-inference-boundary`; remove entries as callers move behind `internal/inference`. This narrows the existing exception without falsely claiming legacy spend is already governed.
+
+### ADR-167. Expose the owner's latest morning shadow result
+
+Add an authenticated, read-only `GET /api/v1/brief/shadow` endpoint backed by the durable scheduled-operation ledger and scoped to the authenticated owner ID. A compact `/brief` page shows whether a run exists, its status/local run date, outcome, coverage and section items. It never triggers a scheduler tick or notification. This makes collection observable without changing existing brief delivery; production observation still depends on scheduler execution and database connectivity.
