@@ -2,11 +2,16 @@
   "Version": "2012-10-17",
   "Statement": [
     {
-      "Sid": "InvokeOnlyGlobalNova2Lite",
+      "Sid": "InvokeGlobalNova2LiteProfile",
+      "Effect": "Allow",
+      "Action": "bedrock:InvokeModel",
+      "Resource": "arn:aws:bedrock:ap-south-1:<AWS_ACCOUNT_ID>:inference-profile/global.amazon.nova-2-lite-v1:0"
+    },
+    {
+      "Sid": "InvokeNova2LiteOnlyThroughThatProfile",
       "Effect": "Allow",
       "Action": "bedrock:InvokeModel",
       "Resource": [
-        "arn:aws:bedrock:ap-south-1:<AWS_ACCOUNT_ID>:inference-profile/global.amazon.nova-2-lite-v1:0",
         "arn:aws:bedrock:*::foundation-model/amazon.nova-2-lite-v1:0",
         "arn:aws:bedrock:::foundation-model/amazon.nova-2-lite-v1:0"
       ],
