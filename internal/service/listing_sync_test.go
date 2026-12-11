@@ -39,8 +39,8 @@ func TestTheSyncListsFittingPostingsWhateverTheyPayAndClosesDeadOnes(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.Added != 2 || res.Closed != 1 || store.rows[0].Stage != domain.StageClosed {
-		t.Fatalf("the software and backend internships are added whatever they pay (not testing), and the dead one closes: %+v", res)
+	if res.Added != 1 || res.Closed != 1 || store.rows[0].Stage != domain.StageClosed {
+		t.Fatalf("the matching software/backend internship is added, under-15k onsite is skipped, and the dead one closes: %+v", res)
 	}
 	added := store.rows[1]
 	if added.Company != "Coy" || added.Tier != "A" || added.Source != "unstop" || added.URL != "https://unstop.com/internships/coy-1" {
@@ -49,11 +49,8 @@ func TestTheSyncListsFittingPostingsWhateverTheyPayAndClosesDeadOnes(t *testing.
 	if added.SourceKind != domain.SourceKindAggregator || added.Verification != domain.VerificationLead || added.EmployerURL != nil {
 		t.Fatalf("Unstop is an aggregator: its listings are leads with no employer link: %+v", added)
 	}
-	if cheap := store.rows[2]; cheap.Company != "Cheap Co" || cheap.Tier != "C" {
-		t.Fatalf("a ₹3-5k internship is kept and ranked C: %+v", cheap)
-	}
 	again, _ := sync.Run(context.Background(), uuid.New())
-	if again.Added != 0 || again.Seen != 2 {
+	if again.Added != 0 || again.Seen != 1 {
 		t.Fatalf("a second run adds nothing twice: %+v", again)
 	}
 	if !strings.Contains(res.Summary(), "Software Engineer Intern at Coy") || !strings.Contains(res.Summary(), "Internshala") {

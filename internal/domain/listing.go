@@ -241,7 +241,7 @@ func MatchesOwnerListingFilter(role, location, pay string) bool {
 		if isRemote && m < 20000 {
 			return false
 		}
-		if !isRemote && m < 30000 {
+		if !isRemote && m < 15000 {
 			return false
 		}
 	}

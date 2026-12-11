@@ -165,7 +165,7 @@ func (s *ListingSync) Run(ctx context.Context, userID uuid.UUID) (ListingSyncRes
 		for _, j := range scan.Jobs {
 			p := sources.PostingFromRawJob(j)
 			key := domain.NormalizeEmployer(p.Company) + "|" + domain.NormalizeRole(p.Title)
-			if seen[key] || p.Link == "" || p.Company == "" || p.Title == "" || !sources.Fits(p) || sources.IsTrashAggregatorPosting(p) {
+			if seen[key] || p.Link == "" || p.Company == "" || p.Title == "" || !sources.Fits(p) || sources.IsTrashAggregatorPosting(p) || !domain.MatchesOwnerListingFilter(p.Title, p.Location, p.Pay) {
 				continue
 			}
 			seen[key] = true
