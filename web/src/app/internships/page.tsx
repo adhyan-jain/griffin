@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { BadgeCheck, Briefcase, ExternalLink, FilePenLine, Link2, Loader2, X } from "lucide-react";
+import { BadgeCheck, Briefcase, ExternalLink, FilePenLine, Link2, Loader2, Send, X } from "lucide-react";
 import { toast } from "sonner";
 import { api, type Listing } from "@/lib/api";
 import { usePolling } from "@/lib/use-polling";
@@ -86,15 +86,19 @@ function ListingCard({
   bucket,
   busy,
   preparing,
+  applying,
   onClose,
   onPackage,
+  onAutoApply,
 }: {
   l: Listing;
   bucket: BucketId;
   busy: boolean;
   preparing: boolean;
+  applying: boolean;
   onClose: (l: Listing) => void;
   onPackage: (l: Listing, action: PackageAction) => void;
+  onAutoApply: (l: Listing) => void;
 }) {
   const action = packageAction(l);
   const a = l.assessment;
@@ -132,6 +136,17 @@ function ListingCard({
           {action && (
             <Button size="sm" variant={action.kind === "prepare" ? "default" : "secondary"} onClick={() => onPackage(l, action)} disabled={preparing}>
               {preparing ? <Loader2 className="size-4 animate-spin" /> : <FilePenLine className="size-4" />} {preparing ? "Preparing" : action.label}
+            </Button>
+          )}
+          {l.stage !== "closed" && (
+            <Button
+              size="sm"
+              variant="default"
+              onClick={() => onAutoApply(l)}
+              disabled={applying || l.package?.status === "needs_owner"}
+              title={l.package?.status === "needs_owner" ? "Complete missing profile details before auto-applying" : "Queue browser auto-apply"}
+            >
+              {applying ? <Loader2 className="size-4 animate-spin" /> : <Send className="size-4" />} {applying ? "Queuing" : "Auto apply"}
             </Button>
           )}
           <Button asChild size="sm" variant="outline">
@@ -185,6 +200,7 @@ export default function InternshipsPage() {
   const [showClosed, setShowClosed] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [preparingId, setPreparingId] = useState<string | null>(null);
+  const [applyingId, setApplyingId] = useState<string | null>(null);
   const [viewing, setViewing] = useState<Listing | null>(null);
 
   const { refresh } = usePolling(
@@ -251,6 +267,19 @@ export default function InternshipsPage() {
     }
   };
 
+  const onAutoApply = async (l: Listing) => {
+    setApplyingId(l.id);
+    try {
+      await api.applyListing(l.id);
+      toast.success(`Auto-apply queued for ${l.company}`);
+      refresh();
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Could not queue auto-apply.");
+    } finally {
+      setApplyingId(null);
+    }
+  };
+
   return (
     <PageContainer>
       <PageHeader
@@ -288,7 +317,7 @@ export default function InternshipsPage() {
       ) : (
         <ul className="space-y-3">
           {shown.map((l) => (
-            <ListingCard key={l.id} l={l} bucket={tab} busy={busyId === l.id} preparing={preparingId === l.id} onClose={close} onPackage={onPackage} />
+            <ListingCard key={l.id} l={l} bucket={tab} busy={busyId === l.id} preparing={preparingId === l.id} applying={applyingId === l.id} onClose={close} onPackage={onPackage} onAutoApply={onAutoApply} />
           ))}
         </ul>
       )}

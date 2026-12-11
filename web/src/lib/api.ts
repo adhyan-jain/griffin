@@ -1474,6 +1474,8 @@ export const api = {
   closeListing: (id: string) => fetchWithAuth<unknown>(`/api/v1/listings/${id}/close`, { method: "POST" }),
   /** Prepares (or, for a package that still needs you, prepares again) the application package for one listing. Sends nothing. */
   prepareListing: (id: string) => fetchWithAuth<ApplicationPackage>(`/api/v1/listings/${id}/prepare`, { method: "POST" }),
+  /** Queues a browser auto-apply task for a listing using its prepared package. */
+  applyListing: (id: string) => fetchWithAuth<{ task_id: string; status: string }>(`/api/v1/listings/${id}/apply`, { method: "POST" }),
   getListingPackage: (listingId: string) => fetchWithAuth<ApplicationPackage>(`/api/v1/listings/${listingId}/package`),
   getPackage: (id: string) => fetchWithAuth<ApplicationPackage>(`/api/v1/packages/${id}`),
 

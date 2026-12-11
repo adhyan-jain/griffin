@@ -529,7 +529,11 @@ func NewServer(deps ServerDependencies) *Server {
 				preparer = deps.Prep
 			}
 			packagesHandler := handlers.NewPackagesHandler(preparer, deps.ListingRepo)
+			if deps.TaskRepo != nil {
+				packagesHandler.WithApply(deps.ListingRepo, deps.TaskRepo, deps.Wakeup)
+			}
 			mux.Handle("POST /api/v1/listings/{id}/prepare", userAuth(http.HandlerFunc(packagesHandler.Prepare)))
+			mux.Handle("POST /api/v1/listings/{id}/apply", userAuth(http.HandlerFunc(packagesHandler.Apply)))
 			mux.Handle("GET /api/v1/listings/{id}/package", userAuth(http.HandlerFunc(packagesHandler.ForListing)))
 			mux.Handle("GET /api/v1/packages/{id}", userAuth(http.HandlerFunc(packagesHandler.Get)))
 			sourcesHandler := handlers.NewSourcesHandler(deps.ListingRepo)

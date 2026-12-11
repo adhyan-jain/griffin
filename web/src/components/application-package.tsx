@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { AlertTriangle, Check, CircleCheck, CircleDashed, FileText, Loader2, X } from "lucide-react";
+import { AlertTriangle, Check, CircleCheck, CircleDashed, FileText, Loader2, Send, X } from "lucide-react";
 import { toast } from "sonner";
 import { api, type ApplicationPackage, type PackageBrief } from "@/lib/api";
 import { PACKAGE_STATUS_LABEL, canDecide, deadlineLabel, packageBadgeLabel, packageTone, resumeName } from "@/lib/application-package";
@@ -42,11 +42,13 @@ export function PackageView({
   pkg,
   busy = false,
   onDecide,
+  onAutoApply,
   now,
 }: {
   pkg: ApplicationPackage;
   busy?: boolean;
   onDecide?: (approve: boolean) => void;
+  onAutoApply?: () => void;
   now?: Date;
 }) {
   const deadline = deadlineLabel(pkg.deadline, now);
@@ -184,6 +186,11 @@ export function PackageView({
                     : "This package is not waiting for a decision."}
             </p>
           )}
+          {onAutoApply && pkg.status !== "needs_owner" && pkg.status !== "rejected" && (
+            <Button className="h-10 w-full" variant={decidable ? "outline" : "default"} disabled={busy} onClick={onAutoApply}>
+              {busy ? <Loader2 className="animate-spin" /> : <Send />} Auto apply in browser
+            </Button>
+          )}
         </div>
       )}
     </div>
@@ -243,12 +250,26 @@ export function PackageDialog({
     }
   };
 
+  const autoApply = async () => {
+    if (!pkg) return;
+    setBusy(true);
+    try {
+      await api.applyListing(pkg.listing_id);
+      toast.success("Auto-apply task queued for your browser host");
+      onChanged?.();
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Could not queue auto-apply.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
     <ResponsiveDialog open={open} onOpenChange={onOpenChange} title={title} description="Everything prepared for this application. Nothing has been sent." contentClassName="sm:max-w-2xl">
       <div className="max-h-[70dvh] overflow-y-auto pr-1">
         {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
         {!current && !error && <Skeleton className="h-48 w-full rounded-xl" />}
-        {current && <PackageView pkg={current} busy={busy} onDecide={decide} />}
+        {current && <PackageView pkg={current} busy={busy} onDecide={decide} onAutoApply={autoApply} />}
       </div>
     </ResponsiveDialog>
   );

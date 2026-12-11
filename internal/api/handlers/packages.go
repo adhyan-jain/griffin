@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -27,15 +29,36 @@ type PackageStore interface {
 	PackageBriefs(ctx context.Context, userID uuid.UUID) (map[uuid.UUID]*domain.PackageBrief, error)
 }
 
+// ListingGetter reads one internship listing.
+type ListingGetter interface {
+	Get(ctx context.Context, userID, id uuid.UUID) (*domain.Listing, error)
+}
+
+// ApplyTaskCreator persists a queued auto-apply task.
+type ApplyTaskCreator interface {
+	CreateTask(ctx context.Context, task *domain.Task) (*domain.Task, error)
+}
+
 // PackagesHandler serves application packages. Preparing one asks the model at most twice; nothing it makes is sent.
 type PackagesHandler struct {
-	prep  PackagePreparer
-	store PackageStore
+	prep     PackagePreparer
+	store    PackageStore
+	listings ListingGetter
+	tasks    ApplyTaskCreator
+	wakeup   RunnerWakeup
 }
 
 // NewPackagesHandler builds a PackagesHandler. prep may be nil: the routes then report that preparation is off.
 func NewPackagesHandler(prep PackagePreparer, store PackageStore) *PackagesHandler {
 	return &PackagesHandler{prep: prep, store: store}
+}
+
+// WithApply enables POST /api/v1/listings/{id}/apply to queue a browser auto-apply task.
+func (h *PackagesHandler) WithApply(listings ListingGetter, tasks ApplyTaskCreator, wakeup RunnerWakeup) *PackagesHandler {
+	h.listings = listings
+	h.tasks = tasks
+	h.wakeup = wakeup
+	return h
 }
 
 // prepareTimeout keeps a request inside the 29s gateway: the model is cut off before it, and nothing is stored then.
@@ -136,4 +159,88 @@ func (h *PackagesHandler) Get(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httputil.JSON(w, http.StatusOK, pkg)
+}
+
+// Apply queues a browser auto-apply task for the listing using its prepared application package.
+func (h *PackagesHandler) Apply(w http.ResponseWriter, r *http.Request) {
+	userID, err := middleware.GetUserID(r.Context())
+	if err != nil {
+		httputil.ErrorJSON(w, err)
+		return
+	}
+	id, err := pathID(r)
+	if err != nil {
+		httputil.ErrorJSON(w, err)
+		return
+	}
+	if h.listings == nil || h.tasks == nil {
+		writeAPIError(w, http.StatusServiceUnavailable, "SERVICE_UNAVAILABLE", "auto-apply is not configured")
+		return
+	}
+	l, err := h.listings.Get(r.Context(), userID, id)
+	if err != nil {
+		httputil.ErrorJSON(w, err)
+		return
+	}
+	if l.Stage == domain.StageClosed {
+		writeAPIError(w, http.StatusConflict, "LISTING_CLOSED", "this listing is closed")
+		return
+	}
+	pkg, err := h.store.PackageFor(r.Context(), userID, id)
+	if err != nil && !errors.Is(err, domain.ErrNotFound) {
+		httputil.ErrorJSON(w, err)
+		return
+	}
+	if pkg != nil && pkg.Status == domain.PackageNeedsOwner {
+		writeAPIError(w, http.StatusConflict, "NEEDS_OWNER", "complete the missing profile information before auto-applying")
+		return
+	}
+
+	var goal strings.Builder
+	fmt.Fprintf(&goal, "Open %s in the owner's signed-in browser, fill out the internship application for %s at %s, and submit it.", l.URL, l.Role, l.Company)
+	payloadMap := map[string]any{
+		"requires":   []string{domain.HostCapBrowser},
+		"listing_id": l.ID.String(),
+		"url":        l.URL,
+		"auto_apply": true,
+	}
+	if pkg != nil {
+		payloadMap["package_id"] = pkg.ID.String()
+		if pkg.ResumeFile != "" {
+			fmt.Fprintf(&goal, "\nResume: %s", pkg.ResumeFile)
+		}
+		if pkg.CoverLetter != "" {
+			fmt.Fprintf(&goal, "\n\nCover letter:\n%s", pkg.CoverLetter)
+		}
+		if len(pkg.Answers) > 0 {
+			goal.WriteString("\n\nScreening answers:")
+			for _, a := range pkg.Answers {
+				fmt.Fprintf(&goal, "\n- %s: %s", a.Question, a.Answer)
+			}
+		}
+	}
+	payload, _ := json.Marshal(payloadMap)
+	task, err := h.tasks.CreateTask(r.Context(), &domain.Task{
+		UserID:        userID,
+		ManagerDomain: "career",
+		Title:         fmt.Sprintf("Auto apply: %s at %s", l.Role, l.Company),
+		Goal:          goal.String(),
+		InputPayload:  payload,
+		Status:        domain.TaskStatusQueued,
+		Priority:      domain.TaskPriorityHighP1,
+		MaxRetries:    1,
+	})
+	if err != nil {
+		httputil.ErrorJSON(w, err)
+		return
+	}
+	if h.wakeup != nil {
+		wakeCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		_ = h.wakeup.TriggerWakeup(wakeCtx)
+		cancel()
+	}
+	httputil.JSON(w, http.StatusOK, map[string]any{
+		"task_id": task.ID.String(),
+		"status":  "queued",
+	})
 }

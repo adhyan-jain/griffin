@@ -133,6 +133,7 @@ var routeExcluded = map[string]string{
 	"POST /api/v1/vault":                             "raw document upload (arrives already encrypted)",
 	"POST /api/v1/calls/record":                      "call audio upload from the phone",
 	"GET /api/v1/outreach/campaigns/{id}/export.csv": "CSV download stream (list_campaign_targets shows the same rows)",
+	"POST /api/v1/listings/{id}/apply":               "owner clicks Auto apply in the internships UI",
 	// bookkeeping written by hosts and devices
 	"GET /api/v1/vault/misses":         "bookkeeping a host writes about documents it could not find",
 	"POST /api/v1/vault/misses":        "bookkeeping a host writes",
