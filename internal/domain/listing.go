@@ -238,10 +238,7 @@ func MatchesOwnerListingFilter(role, location, pay string) bool {
 		return false
 	}
 	if m := MonthlyStipend(pay); m > 0 {
-		if isRemote && m < 20000 {
-			return false
-		}
-		if !isRemote && m < 15000 {
+		if m < 20000 {
 			return false
 		}
 	}
