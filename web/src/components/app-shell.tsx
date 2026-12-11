@@ -8,9 +8,7 @@ import { useTheme } from "next-themes";
 import { toast } from "sonner";
 import {
   BookOpen,
-  Briefcase,
   FolderOpen,
-  GraduationCap,
   LockKeyhole,
   LayoutDashboard,
   Laptop,
@@ -45,11 +43,9 @@ const PRIMARY: NavItem[] = [
   { href: "/tasks", label: "Tasks", icon: ListChecks },
   { href: "/approvals", label: "Approvals", icon: ShieldCheck },
   { href: "/trackers", label: "Trackers", icon: Table2 },
-  { href: "/internships", label: "Internships", icon: Briefcase },
 ];
 const SECONDARY: NavItem[] = [
   { href: "/", label: "Home", icon: LayoutDashboard },
-  { href: "/alumni", label: "Alumni", icon: GraduationCap },
   { href: "/vault", label: "Library", icon: FolderOpen },
   { href: "/memory", label: "Memory", icon: BookOpen },
   { href: "/brief", label: "Brief", icon: Sunrise },
