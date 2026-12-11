@@ -349,7 +349,17 @@ func (s *OpportunityScan) ingest(ctx context.Context, ing *Ingester, userID uuid
 		}
 	}
 	res.Postings += len(scan.Jobs)
-	kept := ats.FilterEarlyCareer(scan.Jobs)
+	early := ats.FilterEarlyCareer(scan.Jobs)
+	var kept []jobs.RawJob
+	for _, j := range early {
+		loc := strings.Join(j.Locations, ", ")
+		if loc == "" && j.Remote != nil && *j.Remote {
+			loc = "Remote"
+		}
+		if domain.MatchesOwnerListingFilter(j.Title, loc, j.Compensation) {
+			kept = append(kept, j)
+		}
+	}
 	res.EarlyCareer += len(kept)
 	// A board is one employer's: the company it was stored under names every posting on it, so the same employer is
 	// not split by how a provider spells it (Lever and Ashby give no name at all, and an unnamed posting cannot be ingested).

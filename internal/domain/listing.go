@@ -187,11 +187,13 @@ func verifiedCell(l *Listing) string {
 
 // ListingsListText is the Internships list written from the verified listings, best tier first. Closed listings
 // stay on it (marked closed) so a task for one is dropped rather than worked on.
+// Duplicate (company, role) entries across multiple locations are compacted into one row with
+// comma-separated locations.
 func ListingsListText(listings []*Listing) string {
 	cell := func(s string) string {
 		return strings.TrimSpace(strings.Join(strings.Fields(strings.ReplaceAll(s, "|", "/")), " "))
 	}
-	sorted := append([]*Listing(nil), listings...)
+	sorted := CompactListings(listings)
 	sort.SliceStable(sorted, func(i, j int) bool {
 		oi, oj := sorted[i].Stage == StageClosed, sorted[j].Stage == StageClosed
 		if oi != oj {
@@ -206,6 +208,99 @@ func ListingsListText(listings []*Listing) string {
 		fmt.Fprintf(&b, "| Tier %s | %s | %s | %s | %s | %s | %s | %s | %s |\n", cell(l.Tier), cell(l.Company), cell(l.Role), cell(l.Location), cell(l.Pay), cell(l.Source), verifiedCell(l), cell(l.URL), listStatus(l.Stage))
 	}
 	return b.String()
+}
+
+var (
+	internRoleRe      = regexp.MustCompile(`(?i)\b(intern|interns|internship|internships|co-?op|trainee|apprentice)\b`)
+	allowedFieldRe    = regexp.MustCompile(`(?i)\b(sde|swe|software|backend|back-?end|frontend|front-?end|full[- ]?stack|web\s+developer|mobile|android|ios|ai|ml|machine\s+learning|artificial\s+intelligence|deep\s+learning|nlp|llm|genai|generative\s+ai|automation|devops|cloud|aws|gcp|azure|kubernetes|docker|sre|site\s+reliability|infrastructure|platform|data\s+scien|data\s+engineer|data\s+analyst|analytics|mlops|research|python|golang|rust|java|typescript|node|react|engineer|developer)\b`)
+	excludedFieldRe   = regexp.MustCompile(`(?i)\b(cyber\s*sec(?:urity)?|infosec|security|pentest|soc\s+analyst|blockchain|web3|crypto|solidity|smart\s+contract|iot|embedded|firmware|hardware|pcb|vlsi|drone|electrical|mechanical|product\s+design|ui/?ux|ux\s+research|market\s+research|graphic\s+design|sales|marketing|bdr|sdr|business\s+development|hr|human\s+resources|recruit|talent|legal|policy|finance|accounting|audit|operations|customer\s+(?:experience|support|success)|content\s+writ|social\s+media|seo|video\s+edit)\b`)
+	indiaLocRe        = regexp.MustCompile(`(?i)\b(india|bengaluru|bangalore|mumbai|delhi|ncr|gurugram|gurgaon|noida|hyderabad|pune|chennai|kolkata|ahmedabad|jaipur|kochi|chandigarh|indore)\b`)
+	remoteLocRe       = regexp.MustCompile(`(?i)\b(remote|work\s+from\s+home|wfh|worldwide|anywhere|global|home\s+based)\b`)
+	foreignRestrictRe = regexp.MustCompile(`(?i)\b(united\s+states|usa|\bus\b|u\.s\.|united\s+kingdom|\buk\b|emea|americas|europe|\beu\b|canada|australia|brazil|france|germany|spain|iceland|singapore|japan|north\s+america|latin\s+america)\b`)
+)
+
+// MatchesOwnerListingFilter enforces the owner's internship criteria:
+// - Internships only (intern/co-op/trainee/apprentice),
+// - Allowed tech fields (SDE, AI/ML, AI automation, DevOps, Cloud, Data Science; excludes cybersecurity, blockchain, IoT, non-tech),
+// - Location in India OR India-eligible / worldwide remote (no foreign-only onsite/hybrid/restricted remote),
+// - Disclosed monthly INR pay >= 20,000 for remote or >= 30,000 for non-remote.
+func MatchesOwnerListingFilter(role, location, pay string) bool {
+	if !internRoleRe.MatchString(role) {
+		return false
+	}
+	if excludedFieldRe.MatchString(role) || !allowedFieldRe.MatchString(role) {
+		return false
+	}
+	loc := strings.TrimSpace(location)
+	isIndia := indiaLocRe.MatchString(loc)
+	isRemote := remoteLocRe.MatchString(loc)
+	if loc != "" && !isIndia && (!isRemote || foreignRestrictRe.MatchString(loc)) {
+		return false
+	}
+	if m := MonthlyStipend(pay); m > 0 {
+		if isRemote && m < 20000 {
+			return false
+		}
+		if !isRemote && m < 30000 {
+			return false
+		}
+	}
+	return true
+}
+
+// CompactListings merges listings that share the same (company, role) into one row with
+// comma-separated unique locations, keeping the best tier and non-empty pay.
+func CompactListings(listings []*Listing) []*Listing {
+	type key struct{ company, role string }
+	idx := map[key]int{}
+	var out []*Listing
+	for _, l := range listings {
+		if l == nil {
+			continue
+		}
+		k := key{
+			company: strings.ToLower(strings.TrimSpace(l.Company)),
+			role:    strings.ToLower(strings.TrimSpace(l.Role)),
+		}
+		if pos, ok := idx[k]; ok {
+			existing := out[pos]
+			existing.Location = mergeLocations(existing.Location, l.Location)
+			if existing.Pay == "" && l.Pay != "" {
+				existing.Pay = l.Pay
+			}
+			if l.Tier != "" && (existing.Tier == "" || l.Tier < existing.Tier) {
+				existing.Tier = l.Tier
+			}
+			if existing.Stage == StageClosed && l.Stage != StageClosed {
+				existing.Stage = l.Stage
+			}
+			continue
+		}
+		cp := *l
+		cp.Location = mergeLocations("", l.Location)
+		idx[k] = len(out)
+		out = append(out, &cp)
+	}
+	return out
+}
+
+func mergeLocations(a, b string) string {
+	seen := map[string]bool{}
+	var parts []string
+	for _, raw := range []string{a, b} {
+		for _, p := range strings.FieldsFunc(raw, func(r rune) bool { return r == ',' || r == ';' }) {
+			t := strings.TrimSpace(p)
+			if t == "" {
+				continue
+			}
+			lk := strings.ToLower(t)
+			if !seen[lk] {
+				seen[lk] = true
+				parts = append(parts, t)
+			}
+		}
+	}
+	return strings.Join(parts, ", ")
 }
 
 // ListingIsUnverified reports whether the Internships list is Griffin's verified list and this company is not on
