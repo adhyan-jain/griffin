@@ -160,3 +160,32 @@ func TestRouterHealthIncludesConfiguredSecondary(t *testing.T) {
 		t.Fatal("text provider cannot verify AGY tool execution")
 	}
 }
+
+func TestRouterWithBedrock_RoutesAllNonCodingToBedrockAndCodingToAgy(t *testing.T) {
+	agy := &fakeExec{name: "antigravity", healthy: true}
+	bedrock := &fakeExec{name: "bedrock", healthy: true}
+	r := NewWithBedrock(agy, nil, bedrock, nil)
+
+	res, err := r.Execute(context.Background(), &domain.Task{
+		Title: "Gather internships",
+		Goal:  "Search the web for remote backend internships paying 30k+ INR/mo",
+	})
+	if err != nil || res.ProviderName != "bedrock" || bedrock.calls != 1 || agy.calls != 0 {
+		t.Fatalf("expected non-coding task on bedrock, got res=%+v err=%v agy=%d bedrock=%d", res, err, agy.calls, bedrock.calls)
+	}
+
+	res, err = r.Execute(context.Background(), &domain.Task{
+		Title: "Fix bug in auth handler",
+		Goal:  "Debug and implement a unit test in the codebase",
+	})
+	if err != nil || res.ProviderName != "antigravity" || agy.calls != 1 {
+		t.Fatalf("expected active coding task on agy, got res=%+v err=%v agy=%d", res, err, agy.calls)
+	}
+}
+
+func TestRouterWithBedrock_HealthyWhenAgyUnhealthy(t *testing.T) {
+	r := NewWithBedrock(&fakeExec{name: "antigravity", healthy: false}, nil, &fakeExec{name: "bedrock", healthy: true}, nil)
+	if ok, err := r.IsHealthy(context.Background()); err != nil || !ok {
+		t.Fatalf("expected healthy when bedrock is healthy, got ok=%v err=%v", ok, err)
+	}
+}

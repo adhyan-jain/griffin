@@ -61,3 +61,11 @@ func TestTheOnlyClickIsASeeMoreToggle(t *testing.T) {
 		t.Fatalf("the feed script must click exactly one thing, the see-more toggle (found %d clicks)", clicks)
 	}
 }
+
+func TestWebScrollerRefreshesWhenStuckIfConfigured(t *testing.T) {
+	page := &fakePage{feed: []WebPost{{Author: "A", Text: "x"}}}
+	_, st, err := WebScroller{Page: page, Pause: time.Millisecond, RefreshOnStuck: true}.Run(context.Background(), 20*time.Millisecond)
+	if err != nil || st.Stuck {
+		t.Fatalf("stuck=%v err=%v", st.Stuck, err)
+	}
+}

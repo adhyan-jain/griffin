@@ -37,7 +37,7 @@ func (s Scan) RunWithRows(ctx context.Context, goal string, minutes, workspace i
 	if s.Laptop != nil {
 		if page, closeFn, lerr := s.Laptop(ctx, workspace); lerr == nil {
 			started := time.Now()
-			posts, st, err = WebScroller{Page: page, Classifier: s.Classifier, Pause: s.Pause}.Run(ctx, d)
+			posts, st, err = WebScroller{Page: page, Classifier: s.Classifier, Pause: s.Pause, RefreshOnStuck: true}.Run(ctx, d)
 			if closeFn != nil {
 				closeFn()
 			}

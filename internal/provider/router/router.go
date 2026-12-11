@@ -16,11 +16,12 @@ import (
 	"github.com/griffin/core/internal/worker"
 )
 
-// Router implements worker.TaskExecutor over a primary provider (agy) and an optional second one.
+// Router implements worker.TaskExecutor over a primary provider (agy) and optional Bedrock/Claude executors.
 type Router struct {
-	agy    worker.TaskExecutor
-	claude worker.TaskExecutor // nil when Claude is not enabled
-	logger *slog.Logger
+	agy     worker.TaskExecutor
+	claude  worker.TaskExecutor // nil when Claude is not enabled
+	bedrock worker.TaskExecutor // nil when Bedrock is not enabled
+	logger  *slog.Logger
 }
 
 // New builds a router. claude may be nil.
@@ -31,11 +32,24 @@ func New(agy, claude worker.TaskExecutor, logger *slog.Logger) *Router {
 	return &Router{agy: agy, claude: claude, logger: logger}
 }
 
+// NewWithBedrock builds a router that runs all non-coding tasks on Bedrock when available,
+// reserving agy for active coding tasks (when the laptop is off).
+func NewWithBedrock(agy, claude, bedrock worker.TaskExecutor, logger *slog.Logger) *Router {
+	r := New(agy, claude, logger)
+	r.bedrock = bedrock
+	return r
+}
+
 func (r *Router) Name() string { return "router" }
 
 // IsHealthy reports whether any configured reasoning route is available.
 // ToolsEnabled and HasCapacity continue to describe the coding executor.
 func (r *Router) IsHealthy(ctx context.Context) (bool, error) {
+	if r.bedrock != nil {
+		if ok, err := r.bedrock.IsHealthy(ctx); ok && err == nil {
+			return true, nil
+		}
+	}
 	primary, err := r.agy.IsHealthy(ctx)
 	if primary && err == nil {
 		return true, nil
@@ -70,9 +84,18 @@ func (r *Router) RuntimeFacts() worker.RuntimeFacts {
 	return worker.RuntimeFacts{}
 }
 
-// Execute runs the task on its planned provider, falling back to agy when Claude is off, unhealthy,
-// or reports that it is not signed in.
+// Execute runs the task on its planned provider. When Bedrock is configured, all tasks run on
+// Bedrock except active coding tasks (which go to agy) or explicit Claude steps.
 func (r *Router) Execute(ctx context.Context, task *domain.Task) (*worker.ExecutionResult, error) {
+	if r.bedrock != nil {
+		if domain.IsActiveCodingTask(task.Title, task.Goal) {
+			return r.agy.Execute(ctx, task)
+		}
+		if ok, _ := r.bedrock.IsHealthy(ctx); ok {
+			return r.bedrock.Execute(ctx, task)
+		}
+		r.logger.Warn("Bedrock executor is unavailable; falling back to agy", "task_id", task.ID)
+	}
 	if domain.ProviderHintFor(task) != domain.ProviderClaude {
 		return r.agy.Execute(ctx, task)
 	}

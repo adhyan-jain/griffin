@@ -44,8 +44,8 @@ func scheduleLinkedInScanTool(d Deps) *Tool {
 			if args.Minutes <= 0 {
 				args.Minutes = 10
 			}
-			if args.Minutes > 30 {
-				args.Minutes = 30
+			if args.Minutes > 180 {
+				args.Minutes = 180
 			}
 			if strings.TrimSpace(args.Cron) == "" {
 				args.Cron = "0 10 * * *"
@@ -127,7 +127,7 @@ func scanLinkedInFeedTool(d Deps) *Tool {
 		Description: "Immediately scroll the owner's signed-in LinkedIn feed. With a configured classifier, report candidate internship offers in the task result; without one, report only the count of posts that could not be verified. This does not modify shared lists. Use for requests to scroll, check, or scan LinkedIn now. Never like, comment, follow, message, connect, or apply.",
 		Effect:      EffectInternal,
 		Schema: obj(map[string]any{
-			"minutes":   num("how long to scroll (default 5 minutes; maximum 30)"),
+			"minutes":   num("how long to scroll (default 5 minutes; maximum 180)"),
 			"workspace": num("Hyprland workspace for the laptop browser (default 8)"),
 		}),
 		Run: func(ctx context.Context, c *Call, raw json.RawMessage) (Output, error) {
@@ -139,8 +139,8 @@ func scanLinkedInFeedTool(d Deps) *Tool {
 			if args.Minutes <= 0 {
 				args.Minutes = 5
 			}
-			if args.Minutes > 30 {
-				args.Minutes = 30
+			if args.Minutes > 180 {
+				args.Minutes = 180
 			}
 			if args.Workspace <= 0 {
 				args.Workspace = 8

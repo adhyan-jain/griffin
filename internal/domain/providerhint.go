@@ -29,7 +29,20 @@ var (
 	resumeWork    = regexp.MustCompile(`(?i)\b(resume|resumes|cv|cvs|cover\s*letters?|curriculum\s*vitae)\b`)
 	resumeAction  = regexp.MustCompile(`(?i)\b(tailor|draft|write|format|polish|keyword|keywords|align|edit|rewrite|compose|create)\b`)
 	machineAction = regexp.MustCompile(`(?i)\b(submit|send|fill\s+form|upload|click|crawl|scrape|browse)\b`)
+
+	// Work that is active software engineering / coding in a repository (uses agy when laptop is off).
+	activeCodingRe = regexp.MustCompile(`(?i)\b(active coding|write code|coding task|implement|refactor|fix (the |a )?bug|debug|pull request|open a pr|git commit|unit test|integration test|edit (the )?(file|code|repo)|codebase|patch)\b`)
+	nonCodingTask  = regexp.MustCompile(`(?i)\b(leetcode|dsa|internship|linkedin|alumni|morning brief|hackathon)\b`)
 )
+
+// IsActiveCodingTask reports whether a task asks for active coding/debugging in a codebase.
+func IsActiveCodingTask(title, goal string) bool {
+	text := title + " " + goal
+	if nonCodingTask.MatchString(text) && !regexp.MustCompile(`(?i)\bactive coding\b`).MatchString(text) {
+		return false
+	}
+	return activeCodingRe.MatchString(text)
+}
 
 func isResumeTailoring(text string) bool {
 	return resumeWork.MatchString(text) && resumeAction.MatchString(text) && !machineAction.MatchString(text)

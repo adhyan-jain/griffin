@@ -24,8 +24,8 @@ func ParseLinkedInScan(payload json.RawMessage) (*LinkedInScan, error) {
 	if s.Minutes == 0 {
 		s.Minutes = 10
 	}
-	if s.Minutes < 1 || s.Minutes > 30 {
-		return nil, fmt.Errorf("%w: a LinkedIn scan runs 1 to 30 minutes, got %d", ErrValidation, s.Minutes)
+	if s.Minutes < 1 || s.Minutes > 180 {
+		return nil, fmt.Errorf("%w: a LinkedIn scan runs 1 to 180 minutes, got %d", ErrValidation, s.Minutes)
 	}
 	if s.Workspace < 0 || s.Workspace > 10 {
 		return nil, fmt.Errorf("%w: workspace must be 0 to 10, got %d", ErrValidation, s.Workspace)

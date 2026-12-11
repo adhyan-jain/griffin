@@ -20,6 +20,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/griffin/core/internal/agent"
 	"github.com/griffin/core/internal/api"
 	"github.com/griffin/core/internal/api/handlers"
 	"github.com/griffin/core/internal/config"
@@ -114,7 +115,7 @@ func main() {
 		logger.Warn("USER_DATABASE_URL not set: row-level security is NOT enforced for user requests (development only)")
 	}
 	var userTx *database.UserTxManager
-	if cfg.UserDatabaseURL != "" && (cfg.GriffinMode == "all" || cfg.GriffinMode == "api") {
+	if cfg.UserDatabaseURL != "" && (cfg.GriffinMode == "all" || cfg.GriffinMode == "api" || cfg.GriffinMode == "worker") {
 		userDB, err := database.ConnectWithOptions(ctx, cfg.UserDatabaseURL, database.PoolOptions{
 			MaxConns: int32(cfg.DBMaxConns),
 			MinConns: int32(cfg.DBMinConns),
@@ -130,6 +131,8 @@ func main() {
 		}
 		userTx = &database.UserTxManager{Pool: userDB.Pool}
 		logger.Info("User database pool verified: NOSUPERUSER, NOBYPASSRLS")
+	} else if cfg.GriffinMode == "worker" && cfg.BedrockChatEnabled {
+		userTx = &database.UserTxManager{Pool: db.Pool}
 	}
 	taskRepo := repository.NewPostgresTaskRepository(repoDB)
 	approvalRepo := repository.NewPostgresApprovalRepository(repoDB)
@@ -300,6 +303,10 @@ func main() {
 	runAPI := cfg.GriffinMode == "all" || cfg.GriffinMode == "api"
 
 	var workerPool *worker.WorkerPool
+	var bedrockExec *bedrockTaskExecutor
+	if cfg.BedrockChatEnabled {
+		bedrockExec = &bedrockTaskExecutor{}
+	}
 
 	if runWorkers {
 		// 8. Background Lease Reaper
@@ -384,7 +391,11 @@ func main() {
 					logger.Info("Claude provider enabled for language-only steps", "binary", cfg.ClaudeBinary, "max_concurrent", cfg.MaxConcurrentClaude)
 				}
 			}
-			executor = router.New(agyExec, claudeExec, logger)
+			if bedrockExec != nil {
+				executor = router.NewWithBedrock(agyExec, claudeExec, bedrockExec, logger)
+			} else {
+				executor = router.New(agyExec, claudeExec, logger)
+			}
 			logger.Info("Initialized Antigravity AI execution provider",
 				"binary", cfg.AntigravityBinary,
 				"max_concurrent", cfg.MaxConcurrentAntigravity,
@@ -595,6 +606,12 @@ func main() {
 
 	usageRepo := repository.NewPostgresUsageRepository(repoDB)
 	chatAgent := buildChatAgent(cfg, repoDB, engine, approvalRepo, repository.NewPostgresScheduleRepository(repoDB), reminders, ownerProfiles, storageService, listingRepo, chatExtras{Research: researchEngine, ResearchRepo: researchRepo, Briefer: briefer, Dsa: dsaCoach, Roadblocks: roadblocks, MemoryDocs: memoryDocs, UsageRepo: usageRepo}, permissionMemory, userTx)
+	if bedrockExec != nil {
+		if ag, ok := chatAgent.(*agent.Agent); ok {
+			bedrockExec.SetAgent(ag)
+			logger.Info("Bedrock task executor enabled for background tasks (agy reserved for active coding)")
+		}
+	}
 	var server *api.Server
 	if runAPI {
 		// 10. HTTP API Server

@@ -39,7 +39,7 @@ const feedScript = `(async () => {
     const raw = (p.innerText || '').trim();
     if (!/^Feed post/i.test(raw)) continue;
     const more = Array.from(p.querySelectorAll('button')).find(b => /^(…|\.\.\.)\s*more$/i.test((b.innerText || '').trim()));
-    if (more) { more.click(); await new Promise(r => setTimeout(r, 350)); }
+    if (more) { more.click(); await new Promise(r => setTimeout(r, 120)); }
     const text = (p.innerText || '').trim().replace(/^Feed post\s*/i, '');
     const menu = p.querySelector('button[aria-label^="Open control menu for post by"]');
     const author = menu ? menu.getAttribute('aria-label').replace(/^Open control menu for post by\s*/i, '').trim() : '';
@@ -52,15 +52,16 @@ const feedScript = `(async () => {
 
 // WebScroller scrolls the LinkedIn feed in a browser window on the laptop and keeps only real job posts.
 type WebScroller struct {
-	Page       Page
-	Classifier Classifier
-	Pause      time.Duration // wait after each scroll; default 2 s
+	Page           Page
+	Classifier     Classifier
+	Pause          time.Duration // wait after each scroll; default 1 s
+	RefreshOnStuck bool          // reload feed when stalled instead of exiting early
 }
 
 // Run scrolls for d and returns the posts that passed every filter, with the reasons others were dropped.
 func (s WebScroller) Run(ctx context.Context, d time.Duration) ([]Post, Stats, error) {
 	if s.Pause <= 0 {
-		s.Pause = 2 * time.Second
+		s.Pause = 1 * time.Second
 	}
 	var st Stats
 	seen := map[string]bool{}
@@ -72,7 +73,20 @@ func (s WebScroller) Run(ctx context.Context, d time.Duration) ([]Post, Stats, e
 			return posts, st, err
 		}
 		if sig := sigOf(onScreen); sig == last {
-			if same++; same >= 3 { // the feed stopped moving: its end, or a stuck page
+			if same++; same >= 3 { // the feed stopped moving: refresh if configured, else stop
+				if s.RefreshOnStuck {
+					if st.Seen == 0 {
+						return posts, st, ErrFeedNotObserved
+					}
+					if _, rerr := s.Page.Eval(ctx, `window.location.href = 'https://www.linkedin.com/feed/'; null`); rerr != nil {
+						return posts, st, rerr
+					}
+					last, same = "", 0
+					if !sleep(ctx, 4*time.Second) {
+						return posts, st, ctx.Err()
+					}
+					continue
+				}
 				st.Stuck = true
 				if st.Seen == 0 {
 					return posts, st, ErrFeedNotObserved
@@ -106,7 +120,7 @@ func (s WebScroller) Run(ctx context.Context, d time.Duration) ([]Post, Stats, e
 				posts = append(posts, Post{Author: p.Author, Text: p.Text, URLs: p.URLs})
 			}
 		}
-		if _, err := s.Page.Eval(ctx, `window.scrollBy(0, window.innerHeight * 0.8); null`); err != nil {
+		if _, err := s.Page.Eval(ctx, `window.scrollBy(0, Math.max(window.innerHeight * 1.25, 900)); null`); err != nil {
 			return posts, st, err
 		}
 		if !sleep(ctx, s.Pause) {
